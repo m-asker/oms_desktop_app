@@ -1,54 +1,81 @@
 from __future__ import annotations
 
+import os
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from db.connection import get_connection
 
 
 # ============================================================================
-# SQL Constants Displayed in Embedded Relational Algebra & Analytics Panels
+# External SQL Loader (loads all named queries from sql/queries.sql)
 # ============================================================================
 
-SQL_RA_PRODUCTS_OVER_PRICE = (
-    "SELECT Product_ID, Product_Name, Category, Unit_Price, Warehouse_ID\n"
-    "FROM Products\n"
-    "WHERE Unit_Price > {threshold}\n"
-    "ORDER BY Unit_Price DESC;"
+QUERIES_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "sql",
+    "queries.sql",
 )
 
-SQL_RA_CUSTOMERS_JOIN_ORDERS = (
-    "SELECT c.Full_Name, o.Order_ID, o.Total_Amount\n"
-    "FROM Customers c\n"
-    "INNER JOIN Orders o ON c.Customer_ID = o.Customer_ID\n"
-    "ORDER BY o.Order_ID DESC;"
-)
+_NAME_MARKER_RE = re.compile(r"^--\s*name:\s*([A-Za-z0-9_]+)\s*$", re.IGNORECASE)
 
-SQL_TOP_CUSTOMERS_COMPLETED = (
-    "SELECT TOP ({top_n})\n"
-    "    c.Customer_ID,\n"
-    "    c.Full_Name,\n"
-    "    c.Email,\n"
-    "    c.City,\n"
-    "    COUNT(DISTINCT o.Order_ID) AS Completed_Orders,\n"
-    "    SUM(p.Total_Amount) AS Total_Expenditure\n"
-    "FROM Customers c\n"
-    "INNER JOIN Orders o ON c.Customer_ID = o.Customer_ID\n"
-    "INNER JOIN Payments p ON o.Order_ID = p.Order_ID\n"
-    "WHERE p.Payment_Status = 'Completed'\n"
-    "GROUP BY c.Customer_ID, c.Full_Name, c.Email, c.City\n"
-    "ORDER BY Total_Expenditure DESC;"
-)
 
-SQL_UNORDERED_WAREHOUSE_PRODUCTS = (
-    "SELECT p.Product_ID, p.Product_Name, p.Category, p.Unit_Price, w.Warehouse_Name\n"
-    "FROM Products p\n"
-    "INNER JOIN Warehouses w ON p.Warehouse_ID = w.Warehouse_ID\n"
-    "LEFT JOIN Order_Items oi ON p.Product_ID = oi.Product_ID\n"
-    "WHERE w.Warehouse_Name = '{warehouse_name}'\n"
-    "  AND oi.Product_ID IS NULL\n"
-    "ORDER BY p.Product_Name;"
-)
+def _load_queries(path: str = QUERIES_PATH) -> dict[str, str]:
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"SQL queries file not found: {path}")
 
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+
+    queries: dict[str, str] = {}
+    current_name: str | None = None
+    buffer: list[str] = []
+
+    def _flush() -> None:
+        if current_name is None:
+            return
+        # Trim leading/trailing blank lines and pure `--` section comment lines
+        start = 0
+        end = len(buffer)
+        while start < end and (not buffer[start].strip() or buffer[start].lstrip().startswith("--")):
+            start += 1
+        while end > start and (not buffer[end - 1].strip() or buffer[end - 1].lstrip().startswith("--")):
+            end -= 1
+        queries[current_name] = "".join(buffer[start:end]).strip()
+
+    for line in lines:
+        match = _NAME_MARKER_RE.match(line.strip())
+        if match:
+            _flush()
+            current_name = match.group(1)
+            buffer = []
+        elif current_name is not None:
+            buffer.append(line)
+
+    _flush()
+    return queries
+
+
+QUERIES: dict[str, str] = _load_queries()
+
+
+def get_query(name: str) -> str:
+    try:
+        return QUERIES[name]
+    except KeyError as exc:
+        raise KeyError(f"Query '{name}' not found in {QUERIES_PATH}") from exc
+
+
+# SQL display constants kept for UI views (loaded from sql/queries.sql)
+SQL_RA_PRODUCTS_OVER_PRICE = get_query("sql_ra_products_over_price")
+SQL_RA_CUSTOMERS_JOIN_ORDERS = get_query("sql_ra_customers_join_orders")
+SQL_TOP_CUSTOMERS_COMPLETED = get_query("sql_top_customers_completed")
+SQL_UNORDERED_WAREHOUSE_PRODUCTS = get_query("sql_unordered_warehouse_products")
+
+
+# ============================================================================
+# Shared Helpers & Reconciliation Logic
+# ============================================================================
 
 def _rows_to_dicts(cursor) -> list[dict]:
     cols = [col[0] for col in cursor.description]
@@ -100,45 +127,13 @@ def fetch_dashboard_summary() -> dict:
     with get_connection() as conn:
         cur = conn.cursor()
 
-        cur.execute("""
-            SELECT
-                (SELECT COUNT(*) FROM Orders) AS Total_Orders,
-                (SELECT COUNT(*) FROM Orders WHERE Order_Status IN ('Pending', 'Processing')) AS Open_Orders,
-                (SELECT ISNULL(SUM(Total_Amount), 0) FROM Orders WHERE Order_Status <> 'Cancelled') AS Active_Order_Volume,
-                (SELECT ISNULL(SUM(Total_Amount), 0) FROM Payments WHERE Payment_Status = 'Completed') AS Completed_Revenue,
-                (SELECT COUNT(*) FROM Warehouses) AS Warehouse_Count,
-                (SELECT COUNT(*) FROM Products) AS Product_Count,
-                (SELECT COUNT(*) FROM Customers) AS Customer_Count
-        """)
+        cur.execute(get_query("dashboard_kpis"))
         kpis = _rows_to_dicts(cur)[0]
 
-        cur.execute("""
-            SELECT
-                w.Warehouse_ID,
-                w.Warehouse_Name,
-                w.City,
-                w.Total_Square_Feet,
-                COUNT(DISTINCT p.Product_ID) AS SKU_Count,
-                ISNULL(SUM(oi.Quantity * oi.Unit_Price_At_Purchase), 0) AS Total_Revenue
-            FROM Warehouses w
-            LEFT JOIN Products p ON w.Warehouse_ID = p.Warehouse_ID
-            LEFT JOIN Order_Items oi ON p.Product_ID = oi.Product_ID
-            GROUP BY w.Warehouse_ID, w.Warehouse_Name, w.City, w.Total_Square_Feet
-            ORDER BY Total_Revenue DESC, w.Warehouse_Name
-        """)
+        cur.execute(get_query("dashboard_warehouse_perf"))
         warehouse_perf = _rows_to_dicts(cur)
 
-        cur.execute("""
-            SELECT
-                SUM(CASE WHEN LOWER(ISNULL(c.City, '')) = LOWER(ISNULL(w.City, '')) AND c.City IS NOT NULL THEN 1 ELSE 0 END) AS Same_City_Lines,
-                SUM(CASE WHEN LOWER(ISNULL(c.City, '')) <> LOWER(ISNULL(w.City, '')) OR c.City IS NULL THEN 1 ELSE 0 END) AS Inter_City_Lines,
-                COUNT(*) AS Total_Lines
-            FROM Order_Items oi
-            INNER JOIN Orders o ON oi.Order_ID = o.Order_ID
-            INNER JOIN Customers c ON o.Customer_ID = c.Customer_ID
-            INNER JOIN Products p ON oi.Product_ID = p.Product_ID
-            INNER JOIN Warehouses w ON p.Warehouse_ID = w.Warehouse_ID
-        """)
+        cur.execute(get_query("dashboard_fulfillment"))
         fulfillment = _rows_to_dicts(cur)[0]
 
     orders = fetch_orders()
@@ -162,43 +157,10 @@ def fetch_dashboard_summary() -> dict:
 # ============================================================================
 
 def fetch_orders(status_filter: str = "All", search: str = "", customer_id: int | None = None) -> list[dict]:
-    query = """
-        SELECT
-            o.Order_ID,
-            o.Customer_ID,
-            c.Full_Name AS Customer_Name,
-            c.City AS Customer_City,
-            o.Order_Date,
-            o.Order_Status,
-            o.Total_Amount,
-            (SELECT COUNT(*) FROM Order_Items oi WHERE oi.Order_ID = o.Order_ID) AS Item_Lines,
-            (SELECT ISNULL(SUM(oi.Quantity), 0) FROM Order_Items oi WHERE oi.Order_ID = o.Order_ID) AS Total_Qty,
-            (SELECT ISNULL(SUM(CASE WHEN p.Payment_Status = 'Completed' THEN p.Total_Amount ELSE 0 END), 0)
-             FROM Payments p WHERE p.Order_ID = o.Order_ID) AS Paid_Completed,
-            (SELECT COUNT(*) FROM Payments p WHERE p.Order_ID = o.Order_ID) AS Payment_Count,
-            (SELECT COUNT(*) FROM Payments p WHERE p.Order_ID = o.Order_ID AND p.Payment_Status = 'Failed') AS Failed_Payments,
-            (SELECT COUNT(*) FROM Payments p WHERE p.Order_ID = o.Order_ID AND p.Payment_Status = 'Pending') AS Pending_Payments
-        FROM Orders o
-        INNER JOIN Customers c ON o.Customer_ID = c.Customer_ID
-        WHERE 1 = 1
-    """
-    params = []
-    if status_filter and status_filter != "All":
-        query += " AND o.Order_Status = ?"
-        params.append(status_filter)
-    if customer_id is not None:
-        query += " AND o.Customer_ID = ?"
-        params.append(customer_id)
-    if search.strip():
-        like = f"%{search.strip()}%"
-        query += " AND (CAST(o.Order_ID AS VARCHAR(20)) LIKE ? OR c.Full_Name LIKE ? OR ISNULL(c.City, '') LIKE ?)"
-        params.extend([like, like, like])
-
-    query += " ORDER BY o.Order_Date DESC, o.Order_ID DESC"
-
+    params = (status_filter or "All", customer_id, search.strip())
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, params)
+        cur.execute(get_query("fetch_orders"), params)
         rows = _rows_to_dicts(cur)
 
     for r in rows:
@@ -217,48 +179,16 @@ def fetch_orders(status_filter: str = "All", search: str = "", customer_id: int 
 def fetch_order_detail(order_id: int) -> dict | None:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("""
-            SELECT
-                o.Order_ID, o.Customer_ID, o.Order_Date, o.Order_Status, o.Total_Amount,
-                c.Full_Name AS Customer_Name, c.Email AS Customer_Email, c.City AS Customer_City
-            FROM Orders o
-            INNER JOIN Customers c ON o.Customer_ID = c.Customer_ID
-            WHERE o.Order_ID = ?
-        """, (order_id,))
+        cur.execute(get_query("fetch_order_header"), (order_id,))
         order_rows = _rows_to_dicts(cur)
         if not order_rows:
             return None
         order = order_rows[0]
 
-        cur.execute("""
-            SELECT
-                oi.Item_ID,
-                oi.Order_ID,
-                oi.Product_ID,
-                p.Product_Name,
-                ISNULL(p.Category, 'Uncategorized') AS Category,
-                oi.Quantity,
-                oi.Unit_Price_At_Purchase,
-                p.Unit_Price AS Current_Catalog_Price,
-                (oi.Quantity * oi.Unit_Price_At_Purchase) AS Line_Total,
-                w.Warehouse_ID,
-                w.Warehouse_Name,
-                w.City AS Warehouse_City
-            FROM Order_Items oi
-            INNER JOIN Products p ON oi.Product_ID = p.Product_ID
-            INNER JOIN Warehouses w ON p.Warehouse_ID = w.Warehouse_ID
-            WHERE oi.Order_ID = ?
-            ORDER BY oi.Item_ID
-        """, (order_id,))
+        cur.execute(get_query("fetch_order_items"), (order_id,))
         items = _rows_to_dicts(cur)
 
-        cur.execute("""
-            SELECT Payment_ID, Order_ID, Payment_Date, Payment_Method,
-                   Payment_Status, Total_Amount, ISNULL(Transaction_Reference, '') AS Transaction_Reference
-            FROM Payments
-            WHERE Order_ID = ?
-            ORDER BY Payment_ID DESC
-        """, (order_id,))
+        cur.execute(get_query("fetch_order_payments"), (order_id,))
         payments = _rows_to_dicts(cur)
 
     cust_city = (order.get("Customer_City") or "").strip().lower()
@@ -288,10 +218,7 @@ def fetch_order_detail(order_id: int) -> dict | None:
 def update_order_status(order_id: int, new_status: str) -> None:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            "UPDATE Orders SET Order_Status = ? WHERE Order_ID = ?",
-            (new_status, order_id),
-        )
+        cur.execute(get_query("update_order_status"), (new_status, order_id))
         conn.commit()
 
 
@@ -299,12 +226,7 @@ def fetch_ra_customers_join_orders() -> list[dict]:
     """Relational Algebra: pi_(Full_Name, Order_ID, Total_Amount)(Customers JOIN Orders)"""
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("""
-            SELECT c.Full_Name, o.Order_ID, o.Total_Amount
-            FROM Customers c
-            INNER JOIN Orders o ON c.Customer_ID = o.Customer_ID
-            ORDER BY o.Order_ID DESC
-        """)
+        cur.execute(get_query("fetch_ra_customers_join_orders"))
         return _rows_to_dicts(cur)
 
 
@@ -336,7 +258,7 @@ def create_order_transaction(
             qty = int(item["quantity"])
             if qty <= 0:
                 raise ValueError("Quantity must be greater than zero.")
-            cur.execute("SELECT Unit_Price FROM Products WHERE Product_ID = ?", (pid,))
+            cur.execute(get_query("get_product_unit_price"), (pid,))
             row = cur.fetchone()
             if not row:
                 raise ValueError(f"Product ID {pid} does not exist.")
@@ -345,31 +267,21 @@ def create_order_transaction(
             locked_items.append((pid, qty, unit_price))
 
         cur.execute(
-            """
-            INSERT INTO Orders (Customer_ID, Order_Date, Order_Status, Total_Amount)
-            OUTPUT INSERTED.Order_ID
-            VALUES (?, ?, ?, ?)
-            """,
+            get_query("insert_order"),
             (customer_id, order_date, order_status, total_amount),
         )
         order_id = int(cur.fetchone()[0])
 
         for pid, qty, unit_price in locked_items:
             cur.execute(
-                """
-                INSERT INTO Order_Items (Order_ID, Product_ID, Quantity, Unit_Price_At_Purchase)
-                VALUES (?, ?, ?, ?)
-                """,
+                get_query("insert_order_item"),
                 (order_id, pid, qty, unit_price),
             )
 
         if initial_payment:
             pay_amount = Decimal(str(initial_payment.get("total_amount", total_amount)))
             cur.execute(
-                """
-                INSERT INTO Payments (Order_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
+                get_query("insert_payment"),
                 (
                     order_id,
                     datetime.now(),
@@ -379,6 +291,7 @@ def create_order_transaction(
                     initial_payment.get("transaction_reference") or None,
                 ),
             )
+            cur.fetchone()
 
         conn.commit()
         return order_id
@@ -394,33 +307,9 @@ def create_order_transaction(
 # ============================================================================
 
 def fetch_warehouses(search: str = "") -> list[dict]:
-    query = """
-        SELECT
-            w.Warehouse_ID,
-            w.Warehouse_Name,
-            w.City,
-            w.Total_Square_Feet,
-            COUNT(DISTINCT p.Product_ID) AS SKU_Count,
-            ISNULL(SUM(oi.Quantity * oi.Unit_Price_At_Purchase), 0) AS Total_Revenue,
-            ISNULL(SUM(oi.Quantity), 0) AS Units_Sold
-        FROM Warehouses w
-        LEFT JOIN Products p ON w.Warehouse_ID = p.Warehouse_ID
-        LEFT JOIN Order_Items oi ON p.Product_ID = oi.Product_ID
-        WHERE 1 = 1
-    """
-    params = []
-    if search.strip():
-        like = f"%{search.strip()}%"
-        query += " AND (w.Warehouse_Name LIKE ? OR w.City LIKE ?)"
-        params.extend([like, like])
-
-    query += """
-        GROUP BY w.Warehouse_ID, w.Warehouse_Name, w.City, w.Total_Square_Feet
-        ORDER BY w.Warehouse_ID
-    """
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, params)
+        cur.execute(get_query("fetch_warehouses"), (search.strip(),))
         rows = _rows_to_dicts(cur)
 
     for r in rows:
@@ -434,14 +323,7 @@ def fetch_warehouses(search: str = "") -> list[dict]:
 def create_warehouse(name: str, city: str, total_sqft: int | None) -> int:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            """
-            INSERT INTO Warehouses (Warehouse_Name, City, Total_Square_Feet)
-            OUTPUT INSERTED.Warehouse_ID
-            VALUES (?, ?, ?)
-            """,
-            (name.strip(), city.strip(), total_sqft),
-        )
+        cur.execute(get_query("create_warehouse"), (name.strip(), city.strip(), total_sqft))
         wid = int(cur.fetchone()[0])
         conn.commit()
         return wid
@@ -450,14 +332,7 @@ def create_warehouse(name: str, city: str, total_sqft: int | None) -> int:
 def update_warehouse(warehouse_id: int, name: str, city: str, total_sqft: int | None) -> None:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            """
-            UPDATE Warehouses
-            SET Warehouse_Name = ?, City = ?, Total_Square_Feet = ?
-            WHERE Warehouse_ID = ?
-            """,
-            (name.strip(), city.strip(), total_sqft, warehouse_id),
-        )
+        cur.execute(get_query("update_warehouse"), (name.strip(), city.strip(), total_sqft, warehouse_id))
         conn.commit()
 
 
@@ -465,7 +340,7 @@ def delete_warehouse(warehouse_id: int) -> tuple[bool, str, int]:
     """FK-protected delete: checks linked products first."""
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM Products WHERE Warehouse_ID = ?", (warehouse_id,))
+        cur.execute(get_query("count_warehouse_products"), (warehouse_id,))
         linked = int(cur.fetchone()[0])
         if linked > 0:
             return (
@@ -473,7 +348,7 @@ def delete_warehouse(warehouse_id: int) -> tuple[bool, str, int]:
                 f"Cannot delete warehouse: {linked} product(s) are still assigned to it. Reassign them first.",
                 linked,
             )
-        cur.execute("DELETE FROM Warehouses WHERE Warehouse_ID = ?", (warehouse_id,))
+        cur.execute(get_query("delete_warehouse"), (warehouse_id,))
         conn.commit()
         return True, "Warehouse deleted successfully.", 0
 
@@ -482,19 +357,7 @@ def fetch_unordered_products_in_warehouse(warehouse_name: str = "Cairo Warehouse
     """SQL Requirement: Products stocked in a given warehouse never ordered in any transaction."""
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT p.Product_ID, p.Product_Name, ISNULL(p.Category, 'Uncategorized') AS Category,
-                   p.Unit_Price, w.Warehouse_Name, w.Warehouse_ID
-            FROM Products p
-            INNER JOIN Warehouses w ON p.Warehouse_ID = w.Warehouse_ID
-            LEFT JOIN Order_Items oi ON p.Product_ID = oi.Product_ID
-            WHERE w.Warehouse_Name = ?
-              AND oi.Product_ID IS NULL
-            ORDER BY p.Product_Name
-            """,
-            (warehouse_name,),
-        )
+        cur.execute(get_query("fetch_unordered_products_in_warehouse"), (warehouse_name,))
         return _rows_to_dicts(cur)
 
 
@@ -508,51 +371,18 @@ def fetch_products(
     warehouse_id: int | None = None,
     min_price_exclusive: float | None = None,
 ) -> list[dict]:
-    query = """
-        SELECT
-            p.Product_ID,
-            p.Product_Name,
-            ISNULL(p.Category, 'Uncategorized') AS Category,
-            p.Unit_Price,
-            p.Warehouse_ID,
-            w.Warehouse_Name,
-            w.City AS Warehouse_City,
-            ISNULL(SUM(oi.Quantity), 0) AS Units_Sold,
-            ISNULL(SUM(oi.Quantity * oi.Unit_Price_At_Purchase), 0) AS Revenue
-        FROM Products p
-        INNER JOIN Warehouses w ON p.Warehouse_ID = w.Warehouse_ID
-        LEFT JOIN Order_Items oi ON p.Product_ID = oi.Product_ID
-        WHERE 1 = 1
-    """
-    params = []
-    if search.strip():
-        like = f"%{search.strip()}%"
-        query += " AND (p.Product_Name LIKE ? OR ISNULL(p.Category, '') LIKE ? OR w.Warehouse_Name LIKE ?)"
-        params.extend([like, like, like])
-    if category and category != "All":
-        query += " AND ISNULL(p.Category, 'Uncategorized') = ?"
-        params.append(category)
-    if warehouse_id is not None:
-        query += " AND p.Warehouse_ID = ?"
-        params.append(warehouse_id)
-    if min_price_exclusive is not None:
-        query += " AND p.Unit_Price > ?"
-        params.append(min_price_exclusive)
-
-    query += """
-        GROUP BY p.Product_ID, p.Product_Name, p.Category, p.Unit_Price, p.Warehouse_ID, w.Warehouse_Name, w.City
-        ORDER BY p.Product_ID
-    """
+    min_price_param = Decimal(str(min_price_exclusive)) if min_price_exclusive is not None else None
+    params = (search.strip(), category or "All", warehouse_id, min_price_param)
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, params)
+        cur.execute(get_query("fetch_products"), params)
         return _rows_to_dicts(cur)
 
 
 def fetch_product_categories() -> list[str]:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT DISTINCT ISNULL(Category, 'Uncategorized') FROM Products ORDER BY 1")
+        cur.execute(get_query("fetch_product_categories"))
         return [r[0] for r in cur.fetchall()]
 
 
@@ -560,17 +390,7 @@ def fetch_ra_products_over_price(threshold: float = 100.0) -> list[dict]:
     """Relational Algebra: sigma_(Unit_Price > threshold)(Products)"""
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT p.Product_ID, p.Product_Name, ISNULL(p.Category, 'Uncategorized') AS Category,
-                   p.Unit_Price, p.Warehouse_ID, w.Warehouse_Name
-            FROM Products p
-            INNER JOIN Warehouses w ON p.Warehouse_ID = w.Warehouse_ID
-            WHERE p.Unit_Price > ?
-            ORDER BY p.Unit_Price DESC
-            """,
-            (threshold,),
-        )
+        cur.execute(get_query("fetch_ra_products_over_price"), (Decimal(str(threshold)),))
         return _rows_to_dicts(cur)
 
 
@@ -578,11 +398,7 @@ def create_product(name: str, category: str, unit_price: float, warehouse_id: in
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            """
-            INSERT INTO Products (Product_Name, Category, Unit_Price, Warehouse_ID)
-            OUTPUT INSERTED.Product_ID
-            VALUES (?, ?, ?, ?)
-            """,
+            get_query("create_product"),
             (name.strip(), category.strip() or None, Decimal(str(unit_price)), warehouse_id),
         )
         pid = int(cur.fetchone()[0])
@@ -595,11 +411,7 @@ def update_product(product_id: int, name: str, category: str, unit_price: float,
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            """
-            UPDATE Products
-            SET Product_Name = ?, Category = ?, Unit_Price = ?, Warehouse_ID = ?
-            WHERE Product_ID = ?
-            """,
+            get_query("update_product"),
             (name.strip(), category.strip() or None, Decimal(str(unit_price)), warehouse_id, product_id),
         )
         conn.commit()
@@ -608,24 +420,21 @@ def update_product(product_id: int, name: str, category: str, unit_price: float,
 def reassign_product_warehouse(product_id: int, new_warehouse_id: int) -> None:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            "UPDATE Products SET Warehouse_ID = ? WHERE Product_ID = ?",
-            (new_warehouse_id, product_id),
-        )
+        cur.execute(get_query("reassign_product_warehouse"), (new_warehouse_id, product_id))
         conn.commit()
 
 
 def delete_product(product_id: int) -> tuple[bool, str]:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM Order_Items WHERE Product_ID = ?", (product_id,))
+        cur.execute(get_query("count_product_order_items"), (product_id,))
         refs = int(cur.fetchone()[0])
         if refs > 0:
             return (
                 False,
                 f"Cannot delete product: it appears in {refs} historical order line item(s).",
             )
-        cur.execute("DELETE FROM Products WHERE Product_ID = ?", (product_id,))
+        cur.execute(get_query("delete_product"), (product_id,))
         conn.commit()
         return True, "Product deleted successfully."
 
@@ -635,38 +444,10 @@ def delete_product(product_id: int) -> tuple[bool, str]:
 # ============================================================================
 
 def fetch_customers(search: str = "", city: str = "All") -> list[dict]:
-    query = """
-        SELECT
-            c.Customer_ID,
-            c.Full_Name,
-            c.Email,
-            ISNULL(c.City, '') AS City,
-            c.Registration_Date,
-            COUNT(DISTINCT o.Order_ID) AS Order_Count,
-            ISNULL(SUM(CASE WHEN o.Order_Status <> 'Cancelled' THEN o.Total_Amount ELSE 0 END), 0) AS Lifetime_Spend
-        FROM Customers c
-        LEFT JOIN Orders o ON c.Customer_ID = o.Customer_ID
-        WHERE 1 = 1
-    """
-    params = []
-    if search.strip():
-        like = f"%{search.strip()}%"
-        query += (
-            " AND (c.Full_Name LIKE ? OR c.Email LIKE ? OR ISNULL(c.City, '') LIKE ? "
-            "OR CAST(c.Customer_ID AS VARCHAR(20)) LIKE ?)"
-        )
-        params.extend([like, like, like, like])
-    if city and city != "All":
-        query += " AND ISNULL(c.City, '') = ?"
-        params.append(city)
-
-    query += """
-        GROUP BY c.Customer_ID, c.Full_Name, c.Email, c.City, c.Registration_Date
-        ORDER BY c.Customer_ID
-    """
+    params = (search.strip(), city or "All")
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, params)
+        cur.execute(get_query("fetch_customers"), params)
         rows = _rows_to_dicts(cur)
 
     for r in rows:
@@ -678,7 +459,7 @@ def fetch_customers(search: str = "", city: str = "All") -> list[dict]:
 def fetch_customer_cities() -> list[str]:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT DISTINCT City FROM Customers WHERE City IS NOT NULL AND City <> '' ORDER BY City")
+        cur.execute(get_query("fetch_customer_cities"))
         return [r[0] for r in cur.fetchall()]
 
 
@@ -686,24 +467,7 @@ def fetch_top_customers_completed(top_n: int = 5) -> list[dict]:
     """SQL Requirement: Top N customers by aggregate order expenditure across Completed transactions."""
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT TOP (?)
-                c.Customer_ID,
-                c.Full_Name,
-                c.Email,
-                ISNULL(c.City, '') AS City,
-                COUNT(DISTINCT o.Order_ID) AS Completed_Orders,
-                SUM(p.Total_Amount) AS Total_Expenditure
-            FROM Customers c
-            INNER JOIN Orders o ON c.Customer_ID = o.Customer_ID
-            INNER JOIN Payments p ON o.Order_ID = p.Order_ID
-            WHERE p.Payment_Status = 'Completed'
-            GROUP BY c.Customer_ID, c.Full_Name, c.Email, c.City
-            ORDER BY Total_Expenditure DESC
-            """,
-            (int(top_n),),
-        )
+        cur.execute(get_query("fetch_top_customers_completed"), (int(top_n),))
         return _rows_to_dicts(cur)
 
 
@@ -712,11 +476,7 @@ def create_customer(full_name: str, email: str, city: str, registration_date: st
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            """
-            INSERT INTO Customers (Full_Name, Email, City, Registration_Date)
-            OUTPUT INSERTED.Customer_ID
-            VALUES (?, ?, ?, ?)
-            """,
+            get_query("create_customer"),
             (full_name.strip(), email.strip(), city.strip() or None, reg),
         )
         cid = int(cur.fetchone()[0])
@@ -728,11 +488,7 @@ def update_customer(customer_id: int, full_name: str, email: str, city: str, reg
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            """
-            UPDATE Customers
-            SET Full_Name = ?, Email = ?, City = ?, Registration_Date = ?
-            WHERE Customer_ID = ?
-            """,
+            get_query("update_customer"),
             (full_name.strip(), email.strip(), city.strip() or None, registration_date.strip(), customer_id),
         )
         conn.commit()
@@ -741,14 +497,14 @@ def update_customer(customer_id: int, full_name: str, email: str, city: str, reg
 def delete_customer(customer_id: int) -> tuple[bool, str]:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM Orders WHERE Customer_ID = ?", (customer_id,))
+        cur.execute(get_query("count_customer_orders"), (customer_id,))
         orders_cnt = int(cur.fetchone()[0])
         if orders_cnt > 0:
             return (
                 False,
                 f"Cannot delete customer: {orders_cnt} order(s) are linked to this account.",
             )
-        cur.execute("DELETE FROM Customers WHERE Customer_ID = ?", (customer_id,))
+        cur.execute(get_query("delete_customer"), (customer_id,))
         conn.commit()
         return True, "Customer deleted successfully."
 
@@ -758,51 +514,14 @@ def delete_customer(customer_id: int) -> tuple[bool, str]:
 # ============================================================================
 
 def fetch_payments(status_filter: str = "All", search: str = "") -> list[dict]:
-    query = """
-        SELECT
-            p.Payment_ID,
-            p.Order_ID,
-            c.Full_Name AS Customer_Name,
-            o.Order_Status,
-            o.Total_Amount AS Order_Total,
-            p.Payment_Date,
-            p.Payment_Method,
-            p.Payment_Status,
-            p.Total_Amount AS Payment_Amount,
-            ISNULL(p.Transaction_Reference, '') AS Transaction_Reference
-        FROM Payments p
-        INNER JOIN Orders o ON p.Order_ID = o.Order_ID
-        INNER JOIN Customers c ON o.Customer_ID = c.Customer_ID
-        WHERE 1 = 1
-    """
-    params = []
-    if status_filter and status_filter not in ("All", "Mismatch"):
-        query += " AND p.Payment_Status = ?"
-        params.append(status_filter)
-    if search.strip():
-        like = f"%{search.strip()}%"
-        query += (
-            " AND (CAST(p.Payment_ID AS VARCHAR(20)) LIKE ? OR CAST(p.Order_ID AS VARCHAR(20)) LIKE ? "
-            "OR c.Full_Name LIKE ? OR ISNULL(p.Transaction_Reference, '') LIKE ? OR p.Payment_Method LIKE ?)"
-        )
-        params.extend([like, like, like, like, like])
-
-    query += " ORDER BY p.Payment_ID DESC"
+    db_status = "All" if (not status_filter or status_filter in ("All", "Mismatch")) else status_filter
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, params)
+        cur.execute(get_query("fetch_payments"), (db_status, search.strip()))
         rows = _rows_to_dicts(cur)
 
-    order_paid = {}
-    with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT Order_ID, ISNULL(SUM(CASE WHEN Payment_Status = 'Completed' THEN Total_Amount ELSE 0 END), 0)
-            FROM Payments
-            GROUP BY Order_ID
-        """)
-        for oid, paid in cur.fetchall():
-            order_paid[int(oid)] = float(paid)
+        cur.execute(get_query("fetch_order_paid_totals"))
+        order_paid = {int(oid): float(paid) for oid, paid in cur.fetchall()}
 
     for r in rows:
         paid = order_paid.get(r["Order_ID"], 0.0)
@@ -833,13 +552,7 @@ def fetch_unpaid_or_underpaid_orders() -> list[dict]:
 def fetch_payment_method_breakdown() -> list[dict]:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("""
-            SELECT Payment_Method, COUNT(*) AS Txn_Count, ISNULL(SUM(Total_Amount), 0) AS Total_Volume
-            FROM Payments
-            WHERE Payment_Status = 'Completed'
-            GROUP BY Payment_Method
-            ORDER BY Total_Volume DESC
-        """)
+        cur.execute(get_query("fetch_payment_method_breakdown"))
         return _rows_to_dicts(cur)
 
 
@@ -853,11 +566,7 @@ def record_payment(
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            """
-            INSERT INTO Payments (Order_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference)
-            OUTPUT INSERTED.Payment_ID
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
+            get_query("insert_payment"),
             (
                 order_id,
                 datetime.now(),
@@ -875,8 +584,5 @@ def record_payment(
 def update_payment_status(payment_id: int, new_status: str) -> None:
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            "UPDATE Payments SET Payment_Status = ?, Payment_Date = ISNULL(Payment_Date, GETDATE()) WHERE Payment_ID = ?",
-            (new_status, payment_id),
-        )
+        cur.execute(get_query("update_payment_status"), (new_status, payment_id))
         conn.commit()

@@ -1,4 +1,4 @@
-# OMS Control v2 — Python Desktop App (CustomTkinter + Microsoft SQL Server)
+# OMS Control Python Desktop App (CustomTkinter + Microsoft SQL Server)
 
 A complete desktop Warehouse & Order Management System built with **Python**, **CustomTkinter**, **Pillow** (bundled dark/light high-DPI icons), and **Microsoft SQL Server (`pyodbc`)** implementing all 6 relational tables (`Customers`, `Warehouses`, `Products`, `Orders`, `Order_Items`, `Payments`).
 

@@ -274,8 +274,8 @@ def create_order_transaction(
 
         for pid, qty, unit_price in locked_items:
             cur.execute(
-                get_query("insert_order_item"),
-                (order_id, pid, qty, unit_price),
+                get_query("insert_order_item_from_product"),
+                (order_id, qty, pid),
             )
 
         if initial_payment:
@@ -584,5 +584,9 @@ def record_payment(
 def update_payment_status(payment_id: int, new_status: str) -> None:
     with get_connection() as conn:
         cur = conn.cursor()
+        if new_status != "Completed":
+            raise ValueError("Only completion is supported by this action.")
         cur.execute(get_query("update_payment_status"), (new_status, payment_id))
+        if cur.rowcount == 0:
+            raise ValueError("Payment does not exist or is not Pending/Failed.")
         conn.commit()

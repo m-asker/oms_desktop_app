@@ -1,19 +1,33 @@
+-- ============================================================================
+-- OMS Control - Complete SQL & Relational Algebra Query Catalog (T-SQL)
+-- ============================================================================
+-- Aligned with Silberschatz, Korth & Sudarshan:
+--   - Chapter 2: Relational Model & Relational Algebra (annotated per query)
+--   - Chapter 3: Introduction to SQL (WITH CTEs, AS aliases, FROM/WHERE joins,
+--                COALESCE, NOT IN subqueries, INSERT INTO ... SELECT)
+--
+-- Loaded at runtime by db/repository.py using `-- name: <query_name>` markers.
+-- Note on T-SQL dialect: SQL Server uses `+` for string concatenation rather
+-- than ISO SQL `||` shown in Ch. 3 documentation, and `?` for pyodbc params.
+-- ============================================================================
+
+-- ============================================================================
+-- Display / Analytics SQL Templates (Rendered in Embedded UI Panels)
+-- ============================================================================
+
 -- name: sql_ra_products_over_price
--- Sec 5.2 | RA: sigma_(Unit_Price > 100)(Products)
 SELECT Product_ID, Product_Name, Category, Unit_Price, Warehouse_ID
 FROM Products
 WHERE Unit_Price > {threshold}
 ORDER BY Unit_Price DESC;
 
 -- name: sql_ra_customers_join_orders
--- Sec 2.2 | RA: pi_(Full_Name, Order_ID, Total_Amount)(Customers |><| Orders)
 SELECT c.Full_Name, o.Order_ID, o.Total_Amount
 FROM Customers AS c, Orders AS o
 WHERE c.Customer_ID = o.Customer_ID
 ORDER BY o.Order_ID ASC;
 
 -- name: sql_top_customers_completed
--- Sec 6.2 | RA: Top5(tau_(Total_Expenditure DESC)(gamma_(Customer_ID, Full_Name, City; COUNT(DISTINCT Order_ID), SUM(Pay_Amount))((Customers |><| Orders) |><| P)))
 SELECT TOP ({top_n})
     c.Customer_ID,
     c.Full_Name,
@@ -26,10 +40,9 @@ WHERE c.Customer_ID = o.Customer_ID
   AND o.Order_ID = p.Order_ID
   AND p.Payment_Status = 'Completed'
 GROUP BY c.Customer_ID, c.Full_Name, c.Email, c.City
-ORDER BY Total_Expenditure DESC;
+ORDER BY Total_Expenditure DESC, c.Customer_ID ASC;
 
 -- name: sql_unordered_warehouse_products
--- Sec 4.2 | RA: pi_(Product_ID, Product_Name, Category, Unit_Price)((CairoProds - OrderedProds) |><| Products)
 SELECT p.Product_ID, p.Product_Name, p.Category, p.Unit_Price, w.Warehouse_Name
 FROM Products AS p, Warehouses AS w
 WHERE p.Warehouse_ID = w.Warehouse_ID
@@ -46,7 +59,6 @@ ORDER BY p.Product_Name;
 
 -- name: dashboard_kpis
 -- Sec 1.1 | Active Order Revenue, Open Fulfillment Queue & Entity Counts
--- RA: Result <- Rev x Queue x Cnt x CompletedRev x WhCnt x ProdCnt x CustCnt
 WITH Active_Rev (Active_Order_Volume) AS (
     SELECT COALESCE(SUM(Total_Amount), 0)
     FROM Orders
@@ -90,7 +102,6 @@ FROM Active_Rev, Open_Queue, Total_Cnt, Completed_Rev, Wh_Cnt, Prod_Cnt, Cust_Cn
 
 -- name: dashboard_warehouse_perf
 -- Sec 1.2 | Warehouse Revenue Performance
--- RA: tau_(Revenue DESC)(gamma_(Warehouse_ID, Warehouse_Name, City; SUM(Quantity * Unit_Price_At_Purchase))(Warehouses =|><| Products =|><| Order_Items))
 SELECT
     w.Warehouse_ID,
     w.Warehouse_Name,
@@ -106,9 +117,8 @@ ORDER BY Total_Revenue DESC, w.Warehouse_Name;
 
 -- name: dashboard_fulfillment
 -- Sec 1.3 | Cross-City Fulfillment Efficiency
--- RA: Lines <- pi_(Cust_City, Wh_City)((((Order_Items |><| Orders) |><| C) |><| Products) |><| W); Result <- SameCity x InterCity
-WITH Line_Cities (Cust_City, Wh_City) AS (
-    SELECT LOWER(c.City), LOWER(w.City)
+WITH Line_Cities (Item_ID, Cust_City, Wh_City) AS (
+    SELECT oi.Item_ID, LOWER(c.City), LOWER(w.City)
     FROM Order_Items AS oi, Orders AS o, Customers AS c, Products AS p, Warehouses AS w
     WHERE oi.Order_ID = o.Order_ID
       AND o.Customer_ID = c.Customer_ID
@@ -137,7 +147,6 @@ FROM Same_City, Inter_City, Total_Line_Cnt;
 
 -- name: fetch_reconciliation_alerts
 -- Sec 1.4 | Payment Reconciliation Alerts
--- RA: sigma_(|Total_Amount - Completed_Paid| >= 0.01)(OrderCust =|><| Paid)
 SELECT
     o.Order_ID,
     c.Full_Name,
@@ -160,7 +169,6 @@ ORDER BY o.Order_ID DESC;
 
 -- name: fetch_orders
 -- Sec 2.1 | Orders Directory with Status, Customer & Search Filters
--- RA: tau_(Order_Date DESC, Order_ID DESC)(gamma_(...; COUNT(Item_ID), SUM(Quantity))((Filtered |><| Customers) =|><| Order_Items))
 DECLARE @StatusFilter VARCHAR(20)  = ?;
 DECLARE @CustomerID   INT          = ?;
 DECLARE @Search       VARCHAR(200) = ?;
@@ -194,7 +202,7 @@ FROM Orders AS o
 INNER JOIN Customers AS c ON o.Customer_ID = c.Customer_ID
 LEFT OUTER JOIN Order_Items AS oi ON o.Order_ID = oi.Order_ID
 LEFT OUTER JOIN Payment_Summary AS ps ON o.Order_ID = ps.Order_ID
-WHERE (@StatusFilter = 'All' OR o.Order_Status = @StatusFilter)
+WHERE (@StatusFilter IS NULL OR @StatusFilter = 'All' OR o.Order_Status = @StatusFilter)
   AND (@CustomerID IS NULL OR o.Customer_ID = @CustomerID)
   AND (
       @Search = ''
@@ -210,7 +218,6 @@ ORDER BY o.Order_Date DESC, o.Order_ID DESC;
 
 -- name: fetch_ra_customers_join_orders
 -- Sec 2.2 | Embedded Dashboard: Customer-Order Projection (Required Task)
--- RA: pi_(Full_Name, Order_ID, Total_Amount)(Customers |><| Orders)
 SELECT c.Full_Name, o.Order_ID, o.Total_Amount
 FROM Customers AS c, Orders AS o
 WHERE c.Customer_ID = o.Customer_ID
@@ -233,7 +240,6 @@ WHERE o.Customer_ID = c.Customer_ID
 
 -- name: fetch_order_items
 -- Sec 2.3 | Order Details Sub-Page: Line Items & Fulfillment Routing
--- RA: pi_(Item_ID, Product_ID, Product_Name, Warehouse_ID, Warehouse_Name, City, Quantity, Unit_Price_At_Purchase, Unit_Price)((sigma_(Order_ID = :order_id)(Order_Items) |><| Products) |><| Warehouses)
 SELECT
     oi.Item_ID,
     oi.Order_ID,
@@ -255,7 +261,6 @@ ORDER BY oi.Item_ID;
 
 -- name: fetch_order_payments
 -- Sec 2.4 | Linked Payments (READ)
--- RA: pi_(Payment_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference)(sigma_(Order_ID = :order_id)(Payments))
 SELECT
     Payment_ID,
     Order_ID,
@@ -280,7 +285,6 @@ WHERE Order_ID = ?;
 
 -- name: search_customers_picker
 -- Sec 3.1 | Live Customer Search Picker
--- RA: pi_(Customer_ID, Full_Name, Email, City)(sigma_(Full_Name LIKE :p v Email LIKE :p v City LIKE :p)(Customers))
 -- Note: Ch. 3 uses `'%' || :q || '%'`; T-SQL uses `+` for string concatenation.
 DECLARE @Query VARCHAR(200) = ?;
 DECLARE @Pattern VARCHAR(202) = '%' + @Query + '%';
@@ -290,12 +294,13 @@ FROM Customers
 WHERE Full_Name LIKE @Pattern
    OR Email LIKE @Pattern
    OR COALESCE(City, '') LIKE @Pattern
+   OR CAST(Customer_ID AS VARCHAR(20)) LIKE @Pattern
 ORDER BY Full_Name ASC;
 
 -- name: get_product_unit_price
 -- Sec 3.2 | Authoritative Unit Price Lookup for Order Total Calculation
 SELECT Unit_Price
-FROM Products
+FROM Products WITH (UPDLOCK, HOLDLOCK)
 WHERE Product_ID = ?;
 
 -- name: insert_order
@@ -317,7 +322,6 @@ WHERE Product_ID = ?;
 
 -- name: fetch_warehouses
 -- Sec 4.1 | Warehouses Directory with SKU Density & Revenue
--- RA: gamma_(Warehouse_ID, Warehouse_Name, City, Total_Square_Feet; COUNT(DISTINCT Product_ID), SUM(Quantity * Unit_Price_At_Purchase))(Warehouses =|><| Products =|><| Order_Items)
 DECLARE @Search VARCHAR(200) = ?;
 DECLARE @Like   VARCHAR(202) = '%' + @Search + '%';
 
@@ -343,7 +347,6 @@ ORDER BY w.Warehouse_ID;
 
 -- name: fetch_unordered_products_in_warehouse
 -- Sec 4.2 | Embedded Dashboard: Unordered Products in 'Cairo Warehouse' (Required Task)
--- RA: pi_(Product_ID, Product_Name, Category, Unit_Price)((CairoProds - OrderedProds) |><| Products)
 SELECT
     p.Product_ID,
     p.Product_Name,
@@ -374,7 +377,6 @@ WHERE Warehouse_ID = ?;
 
 -- name: count_warehouse_products
 -- Sec 4.3 | FK Delete Guard (must return 0 before DELETE)
--- RA: gamma_(COUNT(Product_ID) -> Assigned_SKUs)(sigma_(Warehouse_ID = :warehouse_id)(Products))
 SELECT COUNT(*) AS Assigned_SKUs
 FROM Products
 WHERE Warehouse_ID = ?;
@@ -390,7 +392,6 @@ WHERE Warehouse_ID = ?;
 
 -- name: fetch_products
 -- Sec 5.1 | Products Directory with Linked Warehouse & Units Sold
--- RA: gamma_(Product_ID, Product_Name, Category, Unit_Price, Warehouse_ID, Warehouse_Name, City; SUM(Quantity))((Products |><| Warehouses) =|><| Order_Items)
 DECLARE @Search            VARCHAR(200)   = ?;
 DECLARE @Like              VARCHAR(202)   = '%' + @Search + '%';
 DECLARE @Category          VARCHAR(100)   = ?;
@@ -432,7 +433,6 @@ ORDER BY 1;
 
 -- name: fetch_ra_products_over_price
 -- Sec 5.2 | Embedded Dashboard: High-Price Product Selection (Required Task)
--- RA: sigma_(Unit_Price > 100)(Products)
 SELECT
     p.Product_ID,
     p.Product_Name,
@@ -465,7 +465,6 @@ WHERE Product_ID = ?;
 
 -- name: count_product_order_items
 -- Sec 5.3 | FK Delete Guard (must return 0 before DELETE)
--- RA: gamma_(COUNT(Item_ID) -> Historical_Refs)(sigma_(Product_ID = :product_id)(Order_Items))
 SELECT COUNT(*) AS Historical_Refs
 FROM Order_Items
 WHERE Product_ID = ?;
@@ -481,7 +480,6 @@ WHERE Product_ID = ?;
 
 -- name: fetch_customers
 -- Sec 6.1 | Customers Directory with Order Count & Lifetime Spend
--- RA: tau_(Customer_ID ASC)(gamma_(...; COUNT(Order_ID), SUM[Order_Status <> 'Cancelled'](Total_Amount))(Customers =|><| Orders))
 DECLARE @Search VARCHAR(200) = ?;
 DECLARE @Like   VARCHAR(202) = '%' + @Search + '%';
 DECLARE @City   VARCHAR(100) = ?;
@@ -519,7 +517,6 @@ ORDER BY City;
 
 -- name: fetch_top_customers_completed
 -- Sec 6.2 | Embedded Dashboard: Top N Customers by Completed Expenditure (Required Task)
--- RA: Top5(tau_(Total_Expenditure DESC)(gamma_(Customer_ID, Full_Name, City; COUNT(DISTINCT Order_ID), SUM(Pay_Amount))((Customers |><| Orders) |><| P)))
 SELECT TOP (?)
     c.Customer_ID,
     c.Full_Name,
@@ -532,11 +529,10 @@ WHERE c.Customer_ID = o.Customer_ID
   AND o.Order_ID = p.Order_ID
   AND p.Payment_Status = 'Completed'
 GROUP BY c.Customer_ID, c.Full_Name, c.Email, c.City
-ORDER BY Total_Expenditure DESC;
+ORDER BY Total_Expenditure DESC, c.Customer_ID ASC;
 
 -- name: fetch_customer_order_history
 -- Sec 6.3 | Customer Order History Modal
--- RA: tau_(Order_Date DESC, Order_ID DESC)(pi_(Order_ID, Order_Date, Order_Status, Total_Amount)(sigma_(Customer_ID = :customer_id)(Orders)))
 SELECT Order_ID, Order_Date, Order_Status, Total_Amount
 FROM Orders
 WHERE Customer_ID = ?
@@ -581,7 +577,6 @@ WHERE Customer_ID = ?;
 
 -- name: fetch_payments
 -- Sec 7.1 | Payments Ledger
--- RA: tau_(Payment_ID DESC)(pi_(Payment_ID, Order_ID, Full_Name, Payment_Date, Payment_Method, Payment_Status, Pay_Amount, Transaction_Reference)((P |><| Orders) |><| Customers))
 DECLARE @StatusFilter VARCHAR(30)  = ?;
 DECLARE @Search       VARCHAR(200) = ?;
 DECLARE @Like         VARCHAR(202) = '%' + @Search + '%';
@@ -600,7 +595,7 @@ SELECT
 FROM Payments AS p, Orders AS o, Customers AS c
 WHERE p.Order_ID = o.Order_ID
   AND o.Customer_ID = c.Customer_ID
-  AND (@StatusFilter = 'All' OR p.Payment_Status = @StatusFilter)
+  AND (@StatusFilter IS NULL OR @StatusFilter = 'All' OR p.Payment_Status = @StatusFilter)
   AND (
       @Search = ''
       OR CAST(p.Payment_ID AS VARCHAR(20)) LIKE @Like
@@ -621,7 +616,6 @@ GROUP BY Order_ID;
 
 -- name: fetch_payment_method_breakdown
 -- Sec 7.1 | Completed Volume by Payment Method
--- RA: tau_(Method_Volume DESC)(gamma_(Payment_Method; SUM(Total_Amount) -> Method_Volume)(sigma_(Payment_Status = 'Completed')(Payments)))
 SELECT
     Payment_Method,
     COUNT(*) AS Txn_Count,
@@ -641,4 +635,5 @@ VALUES (?, ?, ?, ?, ?, ?);
 -- Sec 7.2 | Inline Payment Status Resolution (e.g., Pending/Failed -> Completed)
 UPDATE Payments
 SET Payment_Status = ?, Payment_Date = COALESCE(Payment_Date, GETDATE())
-WHERE Payment_ID = ?;
+WHERE Payment_ID = ?
+  AND Payment_Status IN ('Pending', 'Failed');

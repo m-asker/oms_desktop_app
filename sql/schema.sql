@@ -112,6 +112,13 @@ GO
 --SAMPLE DATA
 --=========================================================
 
+SET IDENTITY_INSERT dbo.Customers ON;
+SET IDENTITY_INSERT dbo.Warhouses ON;
+SET IDENTITY_INSERT dbo.Products ON;
+SET IDENTITY_INSERT dbo.Orders ON;
+SET IDENTITY_INSERT dbo.Order_Items ON;
+SET IDENTITY_INSERT dbo.Payments ON;
+
 --1. Customers
 INSERT INTO dbo.Customers (Customer_ID, Full_Name, Email, City, Registration_Date) VALUES
 (1000, 'Salma Badawy',        'salma.badawy72@yahoo.com',        'Aswan',      '2017-03-04'),
@@ -599,7 +606,7 @@ INSERT INTO dbo.Order_Items (Item_ID, Order_ID, Product_ID, Quantity, Unit_Price
 (100134, 10107, 217, 1,   42.00);
 GO
 
--- Payments
+--6. Payments
 INSERT INTO dbo.Payments (Payment_ID, Order_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference) VALUES
 (1000000, 10000, '2016-10-06T15:53:00', 'Gift Voucher',  'Completed',   41.05, 'TXN-8974931076'),
 (1000001, 10000, '2016-10-06T15:53:00', 'Gift Voucher',  'Completed',   38.85, 'TXN-8090458259'),
@@ -715,4 +722,13 @@ INSERT INTO dbo.Payments (Payment_ID, Order_ID, Payment_Date, Payment_Method, Pa
 (1000111, 10105, '2018-08-14T20:25:00', 'Credit Card',   'Completed',  320.00, 'TXN-6982803874'),
 (1000112, 10106, '2018-08-18T17:10:00', 'Credit Card',   'Completed',  249.00, 'TXN-1375641932'),
 (1000113, 10107, '2018-08-27T23:10:00', 'Credit Card',   'Completed',   42.00, 'TXN-1135049570');
+COMMIT TRANSACTION;
+
+SET IDENTITY_INSERT dbo.Customers OFF;
+SET IDENTITY_INSERT dbo.Warhouses OFF;
+SET IDENTITY_INSERT dbo.Products OFF;
+SET IDENTITY_INSERT dbo.Orders OFF;
+SET IDENTITY_INSERT dbo.Order_Items OFF;
+SET IDENTITY_INSERT dbo.Payments OFF;
+
 GO

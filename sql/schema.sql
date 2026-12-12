@@ -6,33 +6,23 @@
 
 IF DB_ID(N'OMS_DB') IS NULL
 BEGIN
-    CREATE DATABASE OMS_DB;
+    CREATE DATABASE [OMS_DB];
 END
 GO
 
-USE OMS_DB;
+USE [OMS_DB];
 GO
 
 -- Drop existing tables in reverse dependency order for clean re-initialization
 IF OBJECT_ID(N'dbo.Payments', N'U') IS NOT NULL DROP TABLE dbo.Payments;
 IF OBJECT_ID(N'dbo.Order_Items', N'U') IS NOT NULL DROP TABLE dbo.Order_Items;
 IF OBJECT_ID(N'dbo.Orders', N'U') IS NOT NULL DROP TABLE dbo.Orders;
+IF OBJECT_ID(N'dbo.Customers', N'U') IS NOT NULL DROP TABLE dbo.Customers;
 IF OBJECT_ID(N'dbo.Products', N'U') IS NOT NULL DROP TABLE dbo.Products;
 IF OBJECT_ID(N'dbo.Warehouses', N'U') IS NOT NULL DROP TABLE dbo.Warehouses;
-IF OBJECT_ID(N'dbo.Customers', N'U') IS NOT NULL DROP TABLE dbo.Customers;
 GO
 
--- 1. Customers
-CREATE TABLE dbo.Customers (
-    Customer_ID       INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-    Full_Name         VARCHAR(150)      NOT NULL,
-    Email             VARCHAR(150)      NOT NULL UNIQUE,
-    City              VARCHAR(100)      NULL,
-    Registration_Date DATE              NOT NULL
-);
-GO
-
--- 2. Warehouses
+-- 1. Warehouses
 CREATE TABLE dbo.Warehouses (
     Warehouse_ID      INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
     Warehouse_Name    VARCHAR(100)      NOT NULL,
@@ -41,26 +31,36 @@ CREATE TABLE dbo.Warehouses (
 );
 GO
 
--- 3. Products
+-- 2. Products
 CREATE TABLE dbo.Products (
-    Product_ID   INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-    Product_Name VARCHAR(150)      NOT NULL,
-    Category     VARCHAR(100)      NULL,
-    Unit_Price   DECIMAL(10, 2)    NOT NULL CHECK (Unit_Price >= 0),
-    Warehouse_ID INT               NOT NULL,
+    Product_ID   INT IDENTITY(100,1) NOT NULL PRIMARY KEY,
+    Product_Name VARCHAR(150)        NOT NULL,
+    Category     VARCHAR(100)        NULL,
+    Unit_Price   DECIMAL(10, 2)      NOT NULL CHECK (Unit_Price >= 0),
+    Warehouse_ID INT                 NOT NULL,
     CONSTRAINT FK_Products_Warehouses
         FOREIGN KEY (Warehouse_ID) REFERENCES dbo.Warehouses(Warehouse_ID)
 );
 GO
 
+-- 3. Customers
+CREATE TABLE dbo.Customers (
+    Customer_ID       INT IDENTITY(1000,1) NOT NULL PRIMARY KEY,
+    Full_Name         VARCHAR(150)         NOT NULL,
+    Email             VARCHAR(150)         NOT NULL UNIQUE,
+    City              VARCHAR(100)         NULL,
+    Registration_Date DATE                 NOT NULL
+);
+GO
+
 -- 4. Orders
 CREATE TABLE dbo.Orders (
-    Order_ID     INT IDENTITY(1001,1) NOT NULL PRIMARY KEY,
-    Customer_ID  INT                  NOT NULL,
-    Order_Date   DATE                 NOT NULL,
-    Order_Status VARCHAR(20)          NOT NULL
+    Order_ID     INT IDENTITY(10000,1) NOT NULL PRIMARY KEY,
+    Customer_ID  INT                   NOT NULL,
+    Order_Date   DATE                  NOT NULL,
+    Order_Status VARCHAR(20)           NOT NULL
         CHECK (Order_Status IN ('Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled')),
-    Total_Amount DECIMAL(12, 2)       NOT NULL CHECK (Total_Amount >= 0),
+    Total_Amount DECIMAL(12, 2)        NOT NULL CHECK (Total_Amount >= 0),
     CONSTRAINT FK_Orders_Customers
         FOREIGN KEY (Customer_ID) REFERENCES dbo.Customers(Customer_ID)
 );
@@ -68,11 +68,11 @@ GO
 
 -- 5. Order_Items
 CREATE TABLE dbo.Order_Items (
-    Item_ID                INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-    Order_ID               INT               NOT NULL,
-    Product_ID             INT               NOT NULL,
-    Quantity               INT               NOT NULL CHECK (Quantity > 0),
-    Unit_Price_At_Purchase DECIMAL(10, 2)    NOT NULL CHECK (Unit_Price_At_Purchase >= 0),
+    Item_ID                INT IDENTITY(100000,1) NOT NULL PRIMARY KEY,
+    Order_ID               INT                    NOT NULL,
+    Product_ID             INT                    NOT NULL,
+    Quantity               INT                    NOT NULL CHECK (Quantity > 0),
+    Unit_Price_At_Purchase DECIMAL(10, 2)         NOT NULL CHECK (Unit_Price_At_Purchase >= 0),
     CONSTRAINT FK_OrderItems_Orders
         FOREIGN KEY (Order_ID) REFERENCES dbo.Orders(Order_ID),
     CONSTRAINT FK_OrderItems_Products
@@ -82,20 +82,24 @@ GO
 
 -- 6. Payments
 CREATE TABLE dbo.Payments (
-    Payment_ID            INT IDENTITY(5001,1) NOT NULL PRIMARY KEY,
-    Order_ID              INT                  NOT NULL,
-    Payment_Date          DATETIME             NULL,
-    Payment_Method        VARCHAR(50)          NOT NULL,
-    Payment_Status        VARCHAR(30)          NOT NULL
+    Payment_ID            INT IDENTITY(1000000,1) NOT NULL PRIMARY KEY,
+    Order_ID              INT                     NOT NULL,
+    Payment_Date          DATETIME                NULL,
+    Payment_Method        VARCHAR(50)             NOT NULL,
+    Payment_Status        VARCHAR(30)             NOT NULL
         CHECK (Payment_Status IN ('Completed', 'Pending', 'Failed', 'Refunded')),
-    Total_Amount          DECIMAL(12, 2)       NOT NULL CHECK (Total_Amount >= 0),
-    Transaction_Reference VARCHAR(100)         NULL,
+    Total_Amount          DECIMAL(10, 2)          NOT NULL CHECK (Total_Amount >= 0),
+    Transaction_Reference VARCHAR(100)            NULL,
     CONSTRAINT FK_Payments_Orders
         FOREIGN KEY (Order_ID) REFERENCES dbo.Orders(Order_ID)
 );
 GO
 
--- Helpful indexes for joins and analytics
+CREATE UNIQUE INDEX UQ_Payments_Transaction_Reference
+    ON dbo.Payments(Transaction_Reference)
+    WHERE Transaction_Reference IS NOT NULL;
+GO
+
 CREATE INDEX IX_Products_Warehouse_ID ON dbo.Products(Warehouse_ID);
 CREATE INDEX IX_Orders_Customer_ID    ON dbo.Orders(Customer_ID);
 CREATE INDEX IX_Orders_Status         ON dbo.Orders(Order_Status);
@@ -104,102 +108,611 @@ CREATE INDEX IX_OrderItems_Product_ID ON dbo.Order_Items(Product_ID);
 CREATE INDEX IX_Payments_Order_ID     ON dbo.Payments(Order_ID);
 CREATE INDEX IX_Payments_Status       ON dbo.Payments(Payment_Status);
 GO
+--=========================================================
+--SAMPLE DATA
+--=========================================================
 
--- ============================================================================
--- Seed Data (includes 'Cairo Warehouse' with both ordered and unordered SKUs,
--- multiple cities, historical price differences, and reconciliation test cases)
--- ============================================================================
-
-INSERT INTO dbo.Customers (Full_Name, Email, City, Registration_Date) VALUES
-('Nadia Hassan',       'nadia.hassan@example.com',    'Cairo',      '2025-02-14'),
-('Omar El-Sayed',      'omar.elsayed@example.com',    'Alexandria', '2025-03-08'),
-('Sara Mansour',       'sara.mansour@example.com',    'Giza',       '2025-04-21'),
-('Karim Abdelrahman',  'karim.abdel@example.com',     'Cairo',      '2025-05-11'),
-('Youssef Ibrahim',    'youssef.ibrahim@example.com', 'Mansoura',   '2025-06-03'),
-('Salma Tarek',        'salma.tarek@example.com',     'Alexandria', '2025-07-19'),
-('Hossam Fathy',       'hossam.fathy@example.com',    'Cairo',      '2025-09-02'),
-('Mariam Adel',        'mariam.adel@example.com',     'Giza',       '2025-10-15');
+--1. Customers
+INSERT INTO dbo.Customers (Customer_ID, Full_Name, Email, City, Registration_Date) VALUES
+(1000, 'Salma Badawy',        'salma.badawy72@yahoo.com',        'Aswan',      '2017-03-04'),
+(1001, 'Hassan Helmy',        'hassan.helmy22@gmail.com',        'Mansoura',   '2017-03-11'),
+(1002, 'Tarek Morsi',         'tarek.morsi81@gmail.com',         'Port Said',  '2017-09-21'),
+(1003, 'Salma Abbas',         'salma.abbas9@outlook.com',        'Tanta',      '2018-05-17'),
+(1004, 'Mona Gamal',          'mona.gamal9@gmail.com',           'Suez',       '2016-12-30'),
+(1005, 'Laila Hassan',        'laila.hassan8@gmail.com',         'Luxor',      '2018-07-19'),
+(1006, 'Heba Abdelrahman',    'heba.abdelrahman13@outlook.com',  'Cairo',      '2016-10-13'),
+(1007, 'Mahmoud Ramadan',     'mahmoud.ramadan52@outlook.com',   'Ismailia',   '2017-01-21'),
+(1008, 'Nada Badawy',         'nada.badawy16@outlook.com',       'Alexandria', '2017-10-02'),
+(1009, 'Rania Soliman',       'rania.soliman46@gmail.com',       'Fayoum',     '2017-12-24'),
+(1010, 'Nour Lotfy',          'nour.lotfy43@outlook.com',        'Zagazig',    '2017-03-26'),
+(1011, 'Laila Zaki',          'laila.zaki75@gmail.com',          'Cairo',      '2017-02-12'),
+(1012, 'Amr Shehata',         'amr.shehata8@gmail.com',          'Cairo',      '2017-06-17'),
+(1013, 'Khaled Ibrahim',      'khaled.ibrahim17@outlook.com',    'Damietta',   '2017-12-04'),
+(1014, 'Nada Abbas',          'nada.abbas17@outlook.com',        'Alexandria', '2017-01-10'),
+(1015, 'Rania Fouad',         'rania.fouad54@yahoo.com',         'Assiut',     '2017-08-28'),
+(1016, 'Mohamed Badawy',      'mohamed.badawy92@hotmail.com',    'Minya',      '2018-02-27'),
+(1017, 'Sherif Hassan',       'sherif.hassan3@outlook.com',      'Sohag',      '2016-10-28'),
+(1018, 'Laila Gamal',         'laila.gamal41@yahoo.com',         'Hurghada',   '2017-03-16'),
+(1019, 'Mahmoud Morsi',       'mahmoud.morsi66@outlook.com',     'Beni Suef',  '2017-04-10'),
+(1020, 'Dina Ibrahim',        'dina.ibrahim85@gmail.com',        'Cairo',      '2016-10-15'),
+(1021, 'Omar Fouad',          'omar.fouad87@yahoo.com',          'Alexandria', '2017-05-22'),
+(1022, 'Sherif Shehata',      'sherif.shehata36@outlook.com',    'Alexandria', '2016-09-22'),
+(1023, 'Mariam Sayed',        'mariam.sayed82@hotmail.com',      'Cairo',      '2017-12-03'),
+(1024, 'Heba Nasser',         'heba.nasser21@hotmail.com',       'Giza',       '2017-07-11'),
+(1025, 'Ahmed Mansour',       'ahmed.mansour67@hotmail.com',     'Cairo',      '2017-08-30'),
+(1026, 'Ali Soliman',         'ali.soliman48@outlook.com',       'Giza',       '2017-09-18'),
+(1027, 'Mohamed Shehata',     'mohamed.shehata28@outlook.com',   'Mansoura',   '2017-09-24'),
+(1028, 'Hoda Saleh',          'hoda.saleh69@yahoo.com',          'Giza',       '2017-07-24'),
+(1029, 'Ali Farouk',          'ali.farouk94@hotmail.com',        'Tanta',      '2017-02-04'),
+(1030, 'Mona Soliman',        'mona.soliman6@yahoo.com',         'Assiut',     '2017-06-23'),
+(1031, 'Nour Shehata',        'nour.shehata37@outlook.com',      'Aswan',      '2018-01-23'),
+(1032, 'Amr Amin',            'amr.amin81@gmail.com',            'Port Said',  '2017-01-13'),
+(1033, 'Mariam Fahmy',        'mariam.fahmy99@yahoo.com',        'Suez',       '2017-09-02'),
+(1034, 'Tarek Zaki',          'tarek.zaki70@yahoo.com',          'Luxor',      '2018-02-09'),
+(1035, 'Khaled Khalil',       'khaled.khalil86@gmail.com',       'Ismailia',   '2018-03-10'),
+(1036, 'Yasmin Soliman',      'yasmin.soliman28@yahoo.com',      'Cairo',      '2016-12-03'),
+(1037, 'Hassan Zaki',         'hassan.zaki63@gmail.com',         'Fayoum',     '2017-08-03'),
+(1038, 'Mona Rizk',           'mona.rizk39@gmail.com',           'Zagazig',    '2016-02-01'),
+(1039, 'Esraa Abdelrahman',   'esraa.abdelrahman72@yahoo.com',   'Damietta',   '2017-04-07'),
+(1040, 'Mariam Mostafa',      'mariam.mostafa9@gmail.com',       'Minya',      '2017-07-29'),
+(1041, 'Mona Said',           'mona.said85@yahoo.com',           'Sohag',      '2017-05-19'),
+(1042, 'Nada Khalil',         'nada.khalil72@outlook.com',       'Cairo',      '2017-04-06'),
+(1043, 'Hoda Zaki',           'hoda.zaki23@yahoo.com',           'Alexandria', '2017-12-22'),
+(1044, 'Mariam Said',         'mariam.said45@hotmail.com',       'Hurghada',   '2017-08-22'),
+(1045, 'Ibrahim Sayed',       'ibrahim.sayed96@yahoo.com',       'Beni Suef',  '2017-03-04'),
+(1046, 'Aya Tawfik',          'aya.tawfik16@outlook.com',        'Alexandria', '2016-09-29'),
+(1047, 'Mona Farouk',         'mona.farouk70@outlook.com',       'Cairo',      '2017-02-13'),
+(1048, 'Ibrahim Shehata',     'ibrahim.shehata99@gmail.com',     'Alexandria', '2016-10-09'),
+(1049, 'Sara Morsi',          'sara.morsi52@hotmail.com',        'Cairo',      '2016-12-18'),
+(1050, 'Aya Badawy',          'aya.badawy53@outlook.com',        'Tanta',      '2017-03-16'),
+(1051, 'Hany Helmy',          'hany.helmy46@outlook.com',        'Giza',       '2017-08-07'),
+(1052, 'Tarek Hassan',        'tarek.hassan35@outlook.com',      'Cairo',      '2017-05-15'),
+(1053, 'Laila Tawfik',        'laila.tawfik61@hotmail.com',      'Mansoura',   '2017-08-15'),
+(1054, 'Mahmoud Said',        'mahmoud.said29@gmail.com',        'Cairo',      '2017-09-12'),
+(1055, 'Mohamed Said',        'mohamed.said27@hotmail.com',      'Alexandria', '2018-03-05'),
+(1056, 'Yasmin Mostafa',      'yasmin.mostafa72@yahoo.com',      'Assiut',     '2018-07-23'),
+(1057, 'Hassan Farouk',       'hassan.farouk43@yahoo.com',       'Giza',       '2017-01-20'),
+(1058, 'Karim Lotfy',         'karim.lotfy40@gmail.com',         'Cairo',      '2017-12-20'),
+(1059, 'Mostafa Abdelrahman', 'mostafa.abdelrahman4@outlook.com','Mansoura',   '2017-10-10'),
+(1060, 'Tarek Shehata',       'tarek.shehata94@yahoo.com',       'Alexandria', '2017-04-07'),
+(1061, 'Aya Mansour',         'aya.mansour41@hotmail.com',       'Cairo',      '2016-10-16'),
+(1062, 'Dina Tawfik',         'dina.tawfik33@gmail.com',         'Tanta',      '2018-03-04'),
+(1063, 'Mohamed Attia',       'mohamed.attia47@outlook.com',     'Assiut',     '2016-10-19'),
+(1064, 'Yasmin Gamal',        'yasmin.gamal66@hotmail.com',      'Aswan',      '2017-07-10'),
+(1065, 'Omar Tawfik',         'omar.tawfik53@gmail.com',         'Port Said',  '2017-07-08'),
+(1066, 'Heba Attia',          'heba.attia79@gmail.com',          'Suez',       '2017-01-11'),
+(1067, 'Dina Attia',          'dina.attia41@outlook.com',        'Cairo',      '2017-07-12'),
+(1068, 'Youssef Shehata',     'youssef.shehata23@outlook.com',   'Luxor',      '2017-08-20'),
+(1069, 'Rania Morsi',         'rania.morsi14@yahoo.com',         'Ismailia',   '2017-02-01'),
+(1070, 'Fatma Nasser',        'fatma.nasser55@yahoo.com',        'Cairo',      '2017-01-04'),
+(1071, 'Salma Said',          'salma.said92@hotmail.com',        'Fayoum',     '2016-04-15');
 GO
 
-INSERT INTO dbo.Warehouses (Warehouse_Name, City, Total_Square_Feet) VALUES
-('Cairo Warehouse',       'Cairo',      48000),
-('Alexandria Port Hub',   'Alexandria', 36000),
-('Giza Logistics Center', 'Giza',       29500),
-('Delta Regional Depot',  'Mansoura',   21000);
+--2. Warhouses
+INSERT INTO dbo.Warehouses (Warehouse_ID, Warehouse_Name, City, Total_Square_Feet) VALUES
+(1, 'Cairo Warehouse',      'Cairo',      120000),
+(2, 'Alexandria Warehouse', 'Alexandria',  95000),
+(3, 'Giza Warehouse',       'Giza',        70000),
+(4, 'Mansoura Warehouse',   'Mansoura',    45000),
+(5, 'Tanta Warehouse',      'Tanta',       38000),
+(6, 'Assiut Warehouse',     'Assiut',      52000),
+(7, 'Aswan Warehouse',      'Aswan',       30000),
+(8, 'Port Said Warehouse',  'Port Said',   41000);
 GO
 
-INSERT INTO dbo.Products (Product_Name, Category, Unit_Price, Warehouse_ID) VALUES
--- Cairo Warehouse (Warehouse_ID = 1): includes ordered AND unordered items
-('Mechanical Keyboard Pro',     'Electronics',  145.00, 1),
-('27-inch 4K IPS Monitor',      'Electronics',  389.00, 1),
-('USB-C Docking Station',       'Accessories',   89.50, 1),  -- Unordered
-('Thermal Shipping Printer',    'Office',       215.00, 1),  -- Unordered
-('Industrial Barcode Scanner',  'Hardware',     165.00, 1),  -- Unordered
--- Alexandria Port Hub (Warehouse_ID = 2)
-('Noise-Cancelling Headset',    'Audio',        249.00, 2),
-('Ergonomic Mesh Chair',        'Furniture',    320.00, 2),
-('Wireless Vertical Mouse',     'Accessories',   64.00, 2),
--- Giza Logistics Center (Warehouse_ID = 3)
-('Standing Desk Frame',         'Furniture',    410.00, 3),
-('Smart UPS Backup 1500VA',     'Hardware',     195.00, 3),
-('Cat6A Ethernet Roll 100m',    'Networking',    78.00, 3),
--- Delta Regional Depot (Warehouse_ID = 4)
-('Aluminum Laptop Stand',       'Accessories',   49.00, 4),
-('Portable SSD 2TB NVMe',       'Storage',      179.00, 4),
-('Wi-Fi 6E Mesh Router',        'Networking',   260.00, 4);  -- Unordered
+--3. Products
+INSERT INTO dbo.Products (Product_ID, Product_Name, Category, Unit_Price, Warehouse_ID) VALUES
+(100, 'Premium Tire Inflator (1613)',                 'Auto',                            27.90, 3),
+(101, 'Premium Dash Camera (E1B8)',                   'Auto',                            35.00, 1),
+(102, 'Essential Phone Mount (E641)',                 'Auto',                           164.99, 4),
+(103, 'Smart Phone Mount (EFB2)',                     'Auto',                            88.90, 4),
+(104, 'Smart Dash Camera (F24F)',                     'Auto',                           540.00, 1),
+(105, 'Classic Crib Mobile (3CE2)',                   'Baby',                            58.90, 3),
+(106, 'Premium Baby Stroller (86DA)',                 'Baby',                           104.90, 7),
+(107, 'Eco Baby Stroller (9393)',                     'Baby',                           219.90, 8),
+(108, 'Smart Baby Stroller (A298)',                   'Baby',                            79.90, 6),
+(109, 'Smart Teething Toys (B898)',                   'Baby',                           149.90, 4),
+(110, 'Pro Feeding Bottle Set (F397)',                'Baby',                           899.99, 2),
+(111, 'Essential Duvet Cover (05DF)',                 'Bed Bath Table',                  91.00, 2),
+(112, 'Pro Duvet Cover (0B11)',                       'Bed Bath Table',                  26.25, 2),
+(113, 'Essential Bath Mat (1491)',                    'Bed Bath Table',                 205.00, 7),
+(114, 'Premium Bath Mat (17D8)',                      'Bed Bath Table',                  58.90, 5),
+(115, 'Pro Cotton Bed Sheet Set (1F3B)',              'Bed Bath Table',                 235.73, 6),
+(116, 'Eco Duvet Cover (32DF)',                       'Bed Bath Table',                  13.99, 5),
+(117, 'Smart Bath Towel Pack (399F)',                 'Bed Bath Table',                  61.90, 2),
+(118, 'Eco Cotton Bed Sheet Set (4486)',              'Bed Bath Table',                 124.99, 1),
+(119, 'Pro Duvet Cover (4793)',                       'Bed Bath Table',                  44.10, 5),
+(120, 'Smart Pillow Pair (6A07)',                     'Bed Bath Table',                  72.90, 2),
+(121, 'Premium Pillow Pair (7094)',                   'Bed Bath Table',                  81.50, 2),
+(122, 'Smart Cotton Bed Sheet Set (8562)',            'Bed Bath Table',                  79.90, 1),
+(123, 'Essential Table Runner (8CEE)',                'Bed Bath Table',                  96.00, 5),
+(124, 'Smart Pillow Pair (9944)',                     'Bed Bath Table',                  49.99, 4),
+(125, 'Eco Pillow Pair (99A4)',                       'Bed Bath Table',                  89.90, 8),
+(126, 'Smart Table Runner (9EAE)',                    'Bed Bath Table',                  53.98, 4),
+(127, 'Classic Table Runner (A3A1)',                  'Bed Bath Table',                  22.49, 2),
+(128, 'Deluxe Bath Towel Pack (C3C4)',                'Bed Bath Table',                  89.00, 3),
+(129, 'Classic Bath Mat (CD82)',                      'Bed Bath Table',                  41.90, 3),
+(130, 'Premium Bath Mat (D1AF)',                      'Bed Bath Table',                 159.90, 1),
+(131, 'Essential Pillow Pair (D25B)',                 'Bed Bath Table',                  69.90, 2),
+(132, 'Compact Pillow Pair (E4BC)',                   'Bed Bath Table',                  85.00, 2),
+(133, 'Deluxe Cotton Bed Sheet Set (E95F)',           'Bed Bath Table',                  78.90, 5),
+(134, 'Smart Bath Mat (F77D)',                        'Bed Bath Table',                  25.00, 1),
+(135, 'Books General Interest Item (1793)',           'Books General Interest',          44.90, 3),
+(136, 'Books General Interest Item (CEE4)',           'Books General Interest',         154.90, 8),
+(137, 'Christmas Supplies Item (2D77)',               'Christmas Supplies',              14.99, 1),
+(138, 'Computers Item (D616)',                        'Computers',                     1300.00, 3),
+(139, 'Smart Webcam (2B2D)',                          'Computers Accessories',           21.90, 3),
+(140, 'Eco HDMI Cable (2FB9)',                        'Computers Accessories',           15.00, 5),
+(141, 'Essential Webcam (36F6)',                      'Computers Accessories',           89.49, 1),
+(142, 'Eco HDMI Cable (656E)',                        'Computers Accessories',           89.79, 1),
+(143, 'Smart Laptop Stand (696C)',                    'Computers Accessories',           63.99, 6),
+(144, 'Essential Mechanical Keyboard (6987)',         'Computers Accessories',          134.00, 1),
+(145, 'Eco USB Hub (7881)',                           'Computers Accessories',          580.27, 3),
+(146, 'Classic Wireless Mouse (80DF)',                'Computers Accessories',           38.90, 6),
+(147, 'Compact Webcam (A12C)',                        'Computers Accessories',           29.99, 6),
+(148, 'Smart HDMI Cable (C4FC)',                      'Computers Accessories',           51.90, 1),
+(149, 'Smart USB Hub (D1C4)',                         'Computers Accessories',          139.99, 7),
+(150, 'Consoles Games Item (C76C)',                   'Consoles Games',                 425.00, 3),
+(151, 'Deluxe Spirit Level (205F)',                   'Construction Tools Construction', 269.10, 2),
+(152, 'Construction Tools Lights Item (5A75)',        'Construction Tools Lights',      320.00, 2),
+(153, 'Smart Fidget Set (4D88)',                      'Cool Stuff',                     349.99, 6),
+(154, 'Smart Fidget Set (542B)',                      'Cool Stuff',                      42.90, 3),
+(155, 'Classic Mini Projector (70A9)',                'Cool Stuff',                     249.99, 1),
+(156, 'Pro Fidget Set (E59D)',                        'Cool Stuff',                     148.00, 4),
+(157, 'Dvds Blu Ray Item (E485)',                     'Dvds Blu Ray',                    16.90, 2),
+(158, 'Premium Remote Control (E55B)',                'Electronics',                     19.90, 1),
+(159, 'Eco Belt (3A9D)',                              'Fashion Bags Accessories',       189.90, 1),
+(160, 'Fashion Shoes Item (F010)',                    'Fashion Shoes',                   79.90, 6),
+(161, 'Food Item (3228)',                             'Food',                            70.00, 1),
+(162, 'Compact Decor Vase (07C0)',                    'Furniture Decor',                 45.90, 2),
+(163, 'Smart Wall Mirror (09B0)',                     'Furniture Decor',                 67.00, 7),
+(164, 'Eco Decor Vase (0B48)',                        'Furniture Decor',                514.88, 1),
+(165, 'Pro Wall Mirror (259D)',                       'Furniture Decor',                 56.00, 1),
+(166, 'Deluxe Wall Clock (4CF7)',                     'Furniture Decor',                 50.90, 6),
+(167, 'Essential Bookshelf (685A)',                   'Furniture Decor',                385.00, 4),
+(168, 'Smart Wall Mirror (7138)',                     'Furniture Decor',                119.90, 3),
+(169, 'Premium Wall Mirror (7933)',                   'Furniture Decor',                139.85, 7),
+(170, 'Smart Coffee Table (919B)',                    'Furniture Decor',                 70.00, 7),
+(171, 'Premium Coffee Table (B0FF)',                  'Furniture Decor',                 70.00, 1),
+(172, 'Deluxe Bookshelf (B490)',                      'Furniture Decor',                 48.50, 1),
+(173, 'Premium Coffee Table (C10C)',                  'Furniture Decor',                 49.00, 1),
+(174, 'Classic Coffee Table (CDD6)',                  'Furniture Decor',                 78.00, 4),
+(175, 'Eco Wall Clock (DFA1)',                        'Furniture Decor',                 46.99, 8),
+(176, 'Pro Pruning Shears (196A)',                    'Garden Tools',                    12.10, 1),
+(177, 'Classic Plant Pots Set (6548)',                'Garden Tools',                   110.25, 3),
+(178, 'Smart Watering Can (98A8)',                    'Garden Tools',                   110.00, 2),
+(179, 'Compact Electric Shaver (2948)',               'Health Beauty',                  110.00, 3),
+(180, 'Deluxe Body Lotion (332F)',                    'Health Beauty',                  214.50, 4),
+(181, 'Compact Electric Shaver (4F0A)',               'Health Beauty',                  110.32, 3),
+(182, 'Eco Face Cream (8D4D)',                        'Health Beauty',                   91.55, 1),
+(183, 'Essential Vitamin Set (9B6E)',                 'Health Beauty',                   42.90, 1),
+(184, 'Compact Shampoo (AE08)',                       'Health Beauty',                  239.90, 6),
+(185, 'Eco Electric Shaver (BB50)',                   'Health Beauty',                  330.00, 8),
+(186, 'Essential Body Lotion (C50C)',                 'Health Beauty',                   15.49, 2),
+(187, 'Compact Water Filter (0E83)',                  'Home Appliances',                 35.90, 1),
+(188, 'Home Confort Item (4D43)',                     'Home Confort',                   269.00, 5),
+(189, 'Home Construction Item (4E22)',                'Home Construction',               84.58, 3),
+(190, 'Deluxe Water Jug (1E15)',                      'Housewares',                      37.50, 2),
+(191, 'Classic Non-stick Pan (2ABF)',                 'Housewares',                      39.90, 4),
+(192, 'Essential Non-stick Pan (4B96)',               'Housewares',                     129.00, 5),
+(193, 'Classic Kitchen Knife Set (7270)',             'Housewares',                      73.95, 3),
+(194, 'Pro Non-stick Pan (72BA)',                     'Housewares',                     218.90, 3),
+(195, 'Classic Dish Rack (B05E)',                     'Housewares',                     126.99, 3),
+(196, 'Smart Kitchen Knife Set (DCA9)',               'Housewares',                      45.90, 5),
+(197, 'Eco Water Jug (DE17)',                         'Housewares',                      69.90, 1),
+(198, 'Industry Commerce And Business Item (15BA)',   'Industry Commerce And Business', 745.00, 1),
+(199, 'Pro Luggage Tag (93DA)',                       'Luggage Accessories',             51.11, 6),
+(200, 'Market Place Item (B76D)',                     'Market Place',                    79.90, 7),
+(201, 'Smart Guitar Strings (3663)',                  'Musical Instruments',            298.00, 6),
+(202, 'Compact Ukulele (E7BE)',                       'Musical Instruments',              4.90, 4),
+(203, 'Deluxe Guitar Strings (EA45)',                 'Musical Instruments',            940.00, 1),
+(204, 'Pro Desk Pad (C4E8)',                          'Office Furniture',                99.96, 7),
+(205, 'Deluxe Footrest (E41A)',                       'Office Furniture',               119.99, 3),
+(206, 'Premium Cologne (6991)',                       'Perfumery',                       79.90, 1),
+(207, 'Essential Dog Leash (5999)',                   'Pet Shop',                        36.99, 3),
+(208, 'Deluxe Sandwich Maker (346A)',                 'Small Appliances',               270.00, 5),
+(209, 'Compact Electric Kettle (45BB)',               'Small Appliances',               687.00, 2),
+(210, 'Classic Camping Backpack (0BE7)',              'Sports Leisure',                 259.90, 3),
+(211, 'Deluxe Camping Backpack (134A)',               'Sports Leisure',                  39.90, 2),
+(212, 'Classic Dumbbell Set (13C6)',                  'Sports Leisure',                  48.80, 5),
+(213, 'Deluxe Resistance Bands (197B)',               'Sports Leisure',                 125.90, 1),
+(214, 'Compact Dumbbell Set (23C6)',                  'Sports Leisure',                 134.90, 8),
+(215, 'Compact Camping Backpack (7B35)',              'Sports Leisure',                 179.00, 7),
+(216, 'Eco Camping Backpack (898C)',                  'Sports Leisure',                  69.90, 1),
+(217, 'Essential Yoga Mat (995E)',                    'Sports Leisure',                  42.00, 1),
+(218, 'Essential Football (A076)',                    'Sports Leisure',                  93.60, 1),
+(219, 'Compact Football (A2A4)',                      'Sports Leisure',                 215.00, 6),
+(220, 'Compact Football (A8FE)',                      'Sports Leisure',                  72.90, 5),
+(221, 'Smart Camping Backpack (CD93)',                'Sports Leisure',                  69.90, 1),
+(222, 'Essential Football (EE65)',                    'Sports Leisure',                  62.34, 3),
+(223, 'Smart Dumbbell Set (FA7E)',                    'Sports Leisure',                  40.00, 1),
+(224, 'Pro Highlighters (C64C)',                      'Stationery',                      43.90, 2),
+(225, 'Smart Bluetooth Earbuds (223D)',               'Telephony',                      246.62, 8),
+(226, 'Premium Power Bank (4074)',                    'Telephony',                       19.95, 2),
+(227, 'Eco Phone Case (431D)',                        'Telephony',                      289.00, 1),
+(228, 'Deluxe Screen Protector (7A9C)',               'Telephony',                       21.99, 6),
+(229, 'Classic Phone Case (A216)',                    'Telephony',                       24.99, 2),
+(230, 'Smart Phone Holder (B37B)',                    'Telephony',                       22.49, 1),
+(231, 'Pro Doll House (25E2)',                        'Toys',                           119.99, 2),
+(232, 'Compact Building Blocks (9783)',               'Toys',                            89.90, 8),
+(233, 'Pro Gift Box Set (0A57)',                      'Watches Gifts',                  109.90, 1),
+(234, 'Pro Desk Clock (0F37)',                        'Watches Gifts',                   49.00, 5),
+(235, 'Deluxe Analog Watch (53B3)',                   'Watches Gifts',                  110.00, 3),
+(236, 'Eco Desk Clock (56D1)',                        'Watches Gifts',                  478.00, 3),
+(237, 'Deluxe Desk Clock (936A)',                     'Watches Gifts',                  249.00, 1),
+(238, 'Eco Desk Clock (A62E)',                        'Watches Gifts',                  105.00, 1);
 GO
 
--- Orders (Order_ID starts at 1001)
-INSERT INTO dbo.Orders (Customer_ID, Order_Date, Order_Status, Total_Amount) VALUES
-(1, '2026-10-05', 'Delivered',  923.00),  -- 1001: Nadia Hassan
-(2, '2026-10-12', 'Delivered',  569.00),  -- 1002: Omar El-Sayed (historical price locked!)
-(3, '2026-10-20', 'Shipped',    605.00),  -- 1003: Sara Mansour (mismatch payment test)
-(4, '2026-11-01', 'Delivered',  718.00),  -- 1004: Karim Abdelrahman
-(5, '2026-11-08', 'Processing', 456.00),  -- 1005: Youssef Ibrahim (pending payment)
-(6, '2026-11-15', 'Pending',    384.00),  -- 1006: Salma Tarek (unpaid order!)
-(1, '2026-11-22', 'Delivered',  503.00),  -- 1007: Nadia Hassan (repeat customer)
-(7, '2026-11-28', 'Shipped',    410.00),  -- 1008: Hossam Fathy (failed payment + shipped alert!)
-(4, '2026-12-01', 'Delivered',  358.00);  -- 1009: Karim Abdelrahman
+-- Orders
+INSERT INTO dbo.Orders (Order_ID, Customer_ID, Order_Date, Order_Status, Total_Amount) VALUES
+(10000, 1038, '2016-10-05', 'Shipped',     79.90),
+(10001, 1071, '2017-01-31', 'Shipped',     97.60),
+(10002, 1063, '2017-02-02', 'Delivered',  258.83),
+(10003, 1036, '2017-02-10', 'Delivered',   50.90),
+(10004, 1071, '2017-02-28', 'Delivered',   90.80), 
+(10005, 1048, '2017-03-13', 'Delivered',   26.90),
+(10006, 1022, '2017-04-06', 'Pending',   1540.00),
+(10007, 1070, '2017-04-27', 'Delivered',   12.10),
+(10008, 1057, '2017-05-10', 'Delivered',   89.90),
+(10009, 1004, '2017-05-15', 'Delivered',   73.88),
+(10010, 1046, '2017-05-19', 'Delivered',  179.00),
+(10011, 1004, '2017-05-24', 'Delivered',  259.90),
+(10012, 1070, '2017-06-02', 'Delivered',   12.10),
+(10013, 1006, '2017-06-08', 'Delivered',  158.90), 
+(10014, 1006, '2017-06-13', 'Delivered',   94.90),
+(10015, 1020, '2017-06-17', 'Pending',    110.25),
+(10016, 1018, '2017-06-20', 'Delivered',   79.90),
+(10017, 1061, '2017-06-28', 'Delivered',    4.90),
+(10018, 1017, '2017-07-05', 'Delivered',  124.90),
+(10019, 1017, '2017-07-05', 'Delivered',   69.90),
+(10020, 1045, '2017-07-24', 'Delivered',  119.99),
+(10021, 1046, '2017-07-26', 'Delivered',   62.34),
+(10022, 1014, '2017-07-30', 'Shipped',     16.90),
+(10023, 1047, '2017-08-06', 'Pending',   1029.76),
+(10024, 1011, '2017-08-11', 'Shipped',    152.80), 
+(10025, 1032, '2017-08-22', 'Delivered',   46.99),
+(10026, 1032, '2017-08-22', 'Delivered',   44.10),
+(10027, 1053, '2017-08-26', 'Pending',     41.90),
+(10028, 1010, '2017-08-30', 'Shipped',   1455.90), 
+(10029, 1036, '2017-09-12', 'Delivered',  180.00),
+(10030, 1001, '2017-09-14', 'Delivered',  259.90),
+(10031, 1028, '2017-09-20', 'Pending',     79.90),
+(10032, 1033, '2017-09-22', 'Shipped',    325.00),
+(10033, 1049, '2017-09-30', 'Pending',    899.99),
+(10034, 1069, '2017-10-01', 'Pending',    349.99),
+(10035, 1060, '2017-10-03', 'Delivered',   19.95),
+(10036, 1066, '2017-10-10', 'Delivered',   58.90),
+(10037, 1066, '2017-10-10', 'Delivered',  214.50),
+(10038, 1001, '2017-10-15', 'Delivered',  246.62),
+(10039, 1067, '2017-10-17', 'Delivered',  163.00),
+(10040, 1067, '2017-10-17', 'Delivered',  715.08), 
+(10041, 1027, '2017-10-21', 'Shipped',     42.90),
+(10042, 1041, '2017-11-06', 'Delivered',  301.79), 
+(10043, 1059, '2017-11-06', 'Pending',     14.99),
+(10044, 1052, '2017-11-07', 'Pending',    270.00),
+(10045, 1026, '2017-11-13', 'Delivered',   79.90),
+(10046, 1029, '2017-11-16', 'Delivered',   48.50),
+(10047, 1029, '2017-11-16', 'Delivered',  156.00),
+(10048, 1030, '2017-11-24', 'Pending',    687.00),
+(10049, 1026, '2017-11-25', 'Delivered',   25.00),
+(10050, 1021, '2017-11-27', 'Delivered',   72.90),
+(10051, 1050, '2017-11-29', 'Delivered',  235.90),
+(10052, 1025, '2017-12-01', 'Delivered',   98.90),
+(10053, 1015, '2017-12-04', 'Delivered',  215.00),
+(10054, 1015, '2017-12-04', 'Delivered',   40.00),
+(10055, 1042, '2017-12-19', 'Delivered',  153.30), 
+(10056, 1013, '2017-12-23', 'Pending',    129.90),
+(10057, 1019, '2018-01-06', 'Delivered',   24.99),
+(10058, 1040, '2018-01-09', 'Delivered',   21.99),
+(10059, 1021, '2018-01-12', 'Delivered',   89.90),
+(10060, 1041, '2018-01-19', 'Delivered',  133.90),
+(10061, 1032, '2018-01-20', 'Delivered',  202.95), 
+(10062, 1063, '2018-02-17', 'Delivered',  108.00),
+(10063, 1037, '2018-02-19', 'Delivered',  119.90),
+(10064, 1037, '2018-02-19', 'Delivered',  125.90),
+(10065, 1034, '2018-02-28', 'Delivered',   93.60),
+(10066, 1054, '2018-03-03', 'Delivered',   85.00),
+(10067, 1051, '2018-03-04', 'Shipped',    129.00),
+(10068, 1002, '2018-03-05', 'Delivered',   89.90),
+(10069, 1034, '2018-03-07', 'Delivered',   93.60),
+(10070, 1024, '2018-03-21', 'Shipped',     53.98),
+(10071, 1040, '2018-03-27', 'Delivered',  139.00),
+(10072, 1054, '2018-03-28', 'Delivered',   29.99),
+(10073, 1065, '2018-04-11', 'Delivered',   69.90),
+(10074, 1048, '2018-04-13', 'Delivered',  130.90), 
+(10075, 1035, '2018-04-16', 'Delivered',  140.00),
+(10076, 1043, '2018-04-18', 'Shipped',     88.90),
+(10077, 1061, '2018-04-21', 'Delivered',  298.00),
+(10078, 1050, '2018-04-23', 'Delivered',  110.00),
+(10079, 1025, '2018-04-28', 'Delivered',  148.00),
+(10080, 1019, '2018-05-07', 'Delivered',   79.90),
+(10081, 1060, '2018-05-10', 'Delivered',  115.00),
+(10082, 1060, '2018-05-10', 'Delivered',  115.00),
+(10083, 1062, '2018-05-16', 'Delivered',  212.99), 
+(10084, 1016, '2018-05-18', 'Delivered',   21.90),
+(10085, 1068, '2018-05-18', 'Delivered',  110.00),
+(10086, 1065, '2018-05-22', 'Delivered',   84.58),
+(10087, 1016, '2018-05-27', 'Delivered',  106.04),
+(10088, 1035, '2018-06-03', 'Delivered',  140.00),
+(10089, 1042, '2018-06-04', 'Delivered',   63.99),
+(10090, 1043, '2018-06-04', 'Delivered',   88.90),
+(10091, 1068, '2018-06-08', 'Delivered',  330.32), 
+(10092, 1062, '2018-06-11', 'Delivered',  199.80), 
+(10093, 1058, '2018-07-26', 'Delivered',   90.00),
+(10094, 1058, '2018-07-26', 'Delivered',  580.27),
+(10095, 1057, '2018-07-28', 'Delivered',  118.98),
+(10096, 1058, '2018-07-29', 'Delivered',   30.00),
+(10097, 1055, '2018-07-29', 'Delivered',  154.90),
+(10098, 1055, '2018-08-01', 'Delivered',   44.90),
+(10099, 1056, '2018-08-02', 'Shipped',    218.90),
+(10100, 1005, '2018-08-04', 'Shipped',    299.89), 
+(10101, 1018, '2018-08-06', 'Delivered',  126.99),
+(10102, 1023, '2018-08-07', 'Pending',    219.90),
+(10103, 1003, '2018-08-12', 'Shipped',     29.99),
+(10104, 1031, '2018-08-14', 'Delivered',   67.00),
+(10105, 1031, '2018-08-14', 'Delivered',  320.00),
+(10106, 1045, '2018-08-18', 'Delivered',  249.00),
+(10107, 1002, '2018-08-27', 'Delivered',   42.00);
+
+SET IDENTITY_INSERT dbo.Orders OFF;
+
+-- ----------------------------------------------------------------------------
+-- 5. Order_Items 
+-- ----------------------------------------------------------------------------
+SET IDENTITY_INSERT dbo.Order_Items ON;
+
+INSERT INTO dbo.Order_Items (Item_ID, Order_ID, Product_ID, Quantity, Unit_Price_At_Purchase) VALUES
+(100000, 10000, 200, 1,   79.90),
+(100001, 10001, 212, 2,   48.80),
+(100002, 10002, 205, 1,  119.97),
+(100003, 10002, 204, 1,   99.96), 
+(100004, 10002, 146, 1,   38.90), 
+(100005, 10003, 166, 1,   50.90),
+(100006, 10004, 212, 1,   48.80),
+(100007, 10004, 217, 1,   42.00), 
+(100008, 10005, 146, 1,   26.90),
+(100009, 10006, 167, 4,  385.00),
+(100010, 10007, 176, 1,   12.10),
+(100011, 10008, 125, 1,   89.90),
+(100012, 10009, 183, 1,   42.90),
+(100013, 10009, 186, 2,   15.49),
+(100014, 10010, 215, 1,  179.00),
+(100015, 10011, 184, 1,  259.90),
+(100016, 10012, 176, 1,   12.10),
+(100017, 10013, 234, 1,   49.00),
+(100018, 10013, 233, 1,  109.90),
+(100019, 10014, 106, 1,   94.90),
+(100020, 10015, 177, 1,  110.25),
+(100021, 10016, 108, 1,   79.90),
+(100022, 10017, 202, 1,    4.90),
+(100023, 10018, 214, 1,  124.90),
+(100024, 10019, 221, 1,   69.90),
+(100025, 10020, 231, 1,  119.99),
+(100026, 10021, 222, 1,   62.34),
+(100027, 10022, 157, 1,   16.90),
+(100028, 10023, 164, 2,  514.88),
+(100029, 10024, 162, 1,   45.90),
+(100030, 10024, 165, 1,   56.00), 
+(100031, 10024, 166, 1,   50.90), 
+(100032, 10025, 175, 1,   46.99),
+(100033, 10026, 119, 1,   44.10),
+(100034, 10027, 129, 1,   41.90),
+(100035, 10028, 138, 1, 1300.00),
+(100036, 10028, 144, 1,  134.00), 
+(100037, 10028, 139, 1,   21.90), 
+(100038, 10029, 113, 1,  180.00),
+(100039, 10030, 210, 1,  259.90),
+(100040, 10031, 160, 1,   79.90),
+(100041, 10032, 185, 1,  325.00),
+(100042, 10033, 110, 1,  899.99),
+(100043, 10034, 153, 1,  349.99),
+(100044, 10035, 226, 1,   19.95),
+(100045, 10036, 105, 1,   58.90),
+(100046, 10037, 180, 1,  214.50),
+(100047, 10038, 225, 1,  246.62),
+(100048, 10039, 121, 2,   81.50),
+(100049, 10040, 114, 1,   58.90),
+(100050, 10040, 117, 3,   61.90),
+(100051, 10040, 120, 1,   72.90),
+(100052, 10040, 124, 2,   49.99),
+(100053, 10040, 131, 2,   69.90),
+(100054, 10040, 133, 2,   78.90),
+(100055, 10041, 154, 1,   42.90),
+(100056, 10042, 144, 1,  134.00),
+(100057, 10042, 143, 1,   63.99), 
+(100058, 10042, 148, 2,   51.90), 
+(100059, 10043, 137, 1,   14.99),
+(100060, 10044, 208, 1,  270.00),
+(100061, 10045, 206, 1,   79.90),
+(100062, 10046, 172, 1,   48.50),
+(100063, 10047, 174, 2,   78.00),
+(100064, 10048, 209, 1,  687.00),
+(100065, 10049, 134, 1,   25.00),
+(100066, 10050, 220, 1,   72.90),
+(100067, 10051, 227, 1,  235.90),
+(100068, 10052, 142, 1,   98.90),
+(100069, 10053, 219, 1,  215.00),
+(100070, 10054, 223, 1,   40.00),
+(100071, 10055, 197, 1,   69.90),
+(100072, 10055, 190, 1,   37.50), 
+(100073, 10055, 196, 1,   45.90), 
+(100074, 10056, 233, 1,  129.90),
+(100075, 10057, 229, 1,   24.99),
+(100076, 10058, 230, 1,   21.99),
+(100077, 10059, 141, 1,   89.90),
+(100078, 10060, 144, 1,  133.90),
+(100079, 10061, 192, 1,  129.00),
+(100080, 10061, 193, 1,   73.95), 
+(100081, 10062, 238, 1,  108.00),
+(100082, 10063, 168, 1,  119.90),
+(100083, 10064, 213, 1,  125.90),
+(100084, 10065, 218, 1,   93.60),
+(100085, 10066, 132, 1,   85.00),
+(100086, 10067, 178, 1,  129.00),
+(100087, 10068, 232, 1,   89.90),
+(100088, 10069, 218, 1,   93.60),
+(100089, 10070, 126, 1,   53.98),
+(100090, 10071, 149, 1,  139.00),
+(100091, 10072, 147, 1,   29.99),
+(100092, 10073, 216, 1,   69.90),
+(100093, 10074, 128, 1,   89.00),
+(100094, 10074, 129, 1,   41.90), 
+(100095, 10075, 171, 2,   70.00),
+(100096, 10076, 103, 1,   88.90),
+(100097, 10077, 201, 1,  298.00),
+(100098, 10078, 179, 1,  110.00),
+(100099, 10079, 156, 1,  148.00),
+(100100, 10080, 122, 1,   79.90),
+(100101, 10081, 235, 1,  115.00),
+(100102, 10082, 235, 1,  115.00),
+(100103, 10083, 118, 1,  124.99),
+(100104, 10083, 193, 1,   88.00),
+(100105, 10084, 211, 1,   21.90),
+(100106, 10085, 182, 1,  110.00),
+(100107, 10086, 189, 1,   84.58),
+(100108, 10087, 186, 1,   14.49),
+(100109, 10087, 182, 1,   91.55), 
+(100110, 10088, 170, 2,   70.00),
+(100111, 10089, 143, 1,   63.99),
+(100112, 10090, 103, 1,   88.90),
+(100113, 10091, 181, 1,  110.32),
+(100114, 10091, 182, 2,  110.00),
+(100115, 10092, 191, 1,   39.90),
+(100116, 10092, 130, 1,  159.90),
+(100117, 10093, 140, 6,   15.00),
+(100118, 10094, 145, 1,  580.27),
+(100119, 10095, 111, 1,   91.00),
+(100120, 10095, 116, 2,   13.99),
+(100121, 10096, 140, 2,   15.00),
+(100122, 10097, 136, 1,  154.90),
+(100123, 10098, 135, 1,   44.90),
+(100124, 10099, 194, 1,  218.90),
+(100125, 10100, 155, 1,  249.99),
+(100126, 10100, 158, 1,   19.90), 
+(100127, 10100, 140, 2,   15.00), 
+(100128, 10101, 195, 1,  126.99),
+(100129, 10102, 107, 1,  219.90),
+(100130, 10103, 100, 1,   29.99),
+(100131, 10104, 163, 1,   67.00),
+(100132, 10105, 152, 1,  320.00),
+(100133, 10106, 237, 1,  249.00),
+(100134, 10107, 217, 1,   42.00);
 GO
 
--- Order_Items (Product 6 locked at $239.00 in Order 1002 even though current catalog price is $249.00)
-INSERT INTO dbo.Order_Items (Order_ID, Product_ID, Quantity, Unit_Price_At_Purchase) VALUES
-(1001, 2, 2, 389.00),
-(1001, 1, 1, 145.00),
-
-(1002, 6, 1, 239.00),
-(1002, 7, 1, 330.00),
-
-(1003, 9,  1, 410.00),
-(1003, 10, 1, 195.00),
-
-(1004, 13, 2, 179.00),
-(1004, 7,  1, 360.00),
-
-(1005, 11, 4,  78.00),
-(1005, 12, 3,  48.00),
-
-(1006, 7,  1, 320.00),
-(1006, 8,  1,  64.00),
-
-(1007, 1,  2, 145.00),
-(1007, 13, 1, 179.00),
-(1007, 12, 1,  34.00),
-
-(1008, 9,  1, 410.00),
-
-(1009, 13, 2, 179.00);
-GO
-
--- Payments (Payment_ID starts at 5001)
-INSERT INTO dbo.Payments (Order_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference) VALUES
-(1001, '2026-10-05 14:22:00', 'Credit Card',   'Completed', 923.00, 'TXN-20261005-901'),
-(1002, '2026-10-12 09:15:00', 'Bank Transfer', 'Completed', 569.00, 'TXN-20261012-902'),
-(1003, '2026-10-20 16:40:00', 'Credit Card',   'Completed', 500.00, 'TXN-20261020-903'), -- Intentional $105 mismatch!
-(1004, '2026-11-01 11:05:00', 'InstaPay',      'Completed', 718.00, 'TXN-20261101-904'),
-(1005, '2026-11-08 18:30:00', 'Bank Transfer', 'Pending',   456.00, 'TXN-20261108-905'),
--- Order 1006 has NO payment record yet (Unpaid)
-(1007, '2026-11-22 10:12:00', 'Credit Card',   'Completed', 503.00, 'TXN-20261122-907'),
-(1008, '2026-11-28 13:50:00', 'Credit Card',   'Failed',    410.00, 'TXN-20261128-908'), -- Shipped with Failed payment!
-(1009, '2026-12-01 15:00:00', 'InstaPay',      'Completed', 358.00, 'TXN-20261201-909');
+-- Payments
+INSERT INTO dbo.Payments (Payment_ID, Order_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference) VALUES
+(1000000, 10000, '2016-10-06T15:53:00', 'Gift Voucher',  'Completed',   41.05, 'TXN-8974931076'),
+(1000001, 10000, '2016-10-06T15:53:00', 'Gift Voucher',  'Completed',   38.85, 'TXN-8090458259'),
+(1000002, 10001, '2017-01-31T18:05:00', 'Credit Card',   'Completed',   97.60, 'TXN-1811978613'),
+(1000003, 10002, '2017-02-02T19:10:00', 'Credit Card',   'Completed',  258.83, 'TXN-1618381053'),
+(1000004, 10003, '2017-02-10T16:23:00', 'Credit Card',   'Completed',   50.90, 'TXN-3460768772'),
+(1000005, 10004, '2017-02-28T22:35:00', 'Credit Card',   'Completed',   90.80, 'TXN-4716951156'),
+(1000006, 10005, '2017-03-13T16:32:00', 'Credit Card',   'Completed',   26.90, 'TXN-4520398254'),
+(1000007, 10006, '2017-04-06T07:04:00', 'Bank Transfer', 'Pending',   1540.00, 'TXN-5892778146'),
+(1000008, 10007, '2017-04-28T15:15:00', 'Debit Card',    'Completed',   12.10, 'TXN-8271166442'),
+(1000009, 10008, '2017-05-10T20:15:00', 'Credit Card',   'Completed',   89.90, 'TXN-5844677589'),
+(1000010, 10009, '2017-05-16T16:50:00', 'Credit Card',   'Completed',   73.88, 'TXN-1722818133'),
+(1000011, 10010, '2017-05-19T01:25:00', 'Credit Card',   'Completed',  179.00, 'TXN-3976330831'),
+(1000012, 10011, '2017-05-24T15:55:00', 'Credit Card',   'Completed',  259.90, 'TXN-4227060305'),
+(1000013, 10012, '2017-06-02T11:15:00', 'Credit Card',   'Completed',   12.10, 'TXN-3920261400'),
+(1000014, 10013, '2017-06-08T20:02:00', 'Credit Card',   'Completed',  158.90, 'TXN-7969869611'),
+(1000015, 10014, '2017-06-13T12:23:00', 'Credit Card',   'Completed',   94.90, 'TXN-5112186764'),
+(1000016, 10015, '2017-06-17T13:34:00', 'Bank Transfer', 'Pending',    110.25, 'TXN-2291274085'),
+(1000017, 10016, '2017-06-20T15:55:00', 'Credit Card',   'Completed',   79.90, 'TXN-7505060630'),
+(1000018, 10017, '2017-06-28T16:30:00', 'Credit Card',   'Completed',    4.90, 'TXN-5690057444'),
+(1000019, 10018, '2017-07-05T19:10:00', 'Credit Card',   'Completed',  124.90, 'TXN-2747175333'),
+(1000020, 10019, '2017-07-05T19:10:00', 'Credit Card',   'Completed',   69.90, 'TXN-9161001858'),
+(1000021, 10020, '2017-07-24T19:35:00', 'Credit Card',   'Completed',  119.99, 'TXN-3182865544'),
+(1000022, 10021, '2017-07-26T09:55:00', 'Credit Card',   'Completed',   62.34, 'TXN-3022230816'),
+(1000023, 10022, '2017-08-02T02:34:00', 'Bank Transfer', 'Completed',   16.90, 'TXN-1249834828'),
+(1000024, 10023, '2017-08-06T20:49:00', 'Credit Card',   'Pending',   1029.76, 'TXN-8803555409'),
+(1000025, 10024, '2017-08-12T00:03:00', 'Credit Card',   'Completed',  152.80, 'TXN-1120636249'),
+(1000026, 10025, '2017-08-22T17:33:00', 'Credit Card',   'Completed',   46.99, 'TXN-3161499727'),
+(1000027, 10026, '2017-08-22T17:32:00', 'Credit Card',   'Completed',   44.10, 'TXN-5681745585'),
+(1000028, 10027, '2017-08-26T10:06:00', 'Credit Card',   'Pending',     41.90, 'TXN-8144245199'),
+(1000029, 10028, '2017-09-02T13:50:00', 'Credit Card',   'Completed', 1455.90, 'TXN-4615552968'),
+(1000030, 10029, '2017-09-12T23:50:00', 'Credit Card',   'Completed',  180.00, 'TXN-2035605909'),
+(1000031, 10030, '2017-09-14T18:25:00', 'Debit Card',    'Completed',  259.90, 'TXN-3124109522'),
+(1000032, 10031, '2017-09-20T16:30:00', 'Credit Card',   'Pending',     79.90, 'TXN-2599229892'),
+(1000033, 10032, '2017-09-22T21:10:00', 'Credit Card',   'Completed',  325.00, 'TXN-9033294590'),
+(1000034, 10033, '2017-09-30T16:28:00', 'Credit Card',   'Pending',    451.10, 'TXN-8392109660'),
+(1000035, 10033, '2017-09-30T16:28:00', 'Credit Card',   'Pending',    448.89, 'TXN-8466409042'),
+(1000036, 10034, '2017-10-01T15:33:00', 'Credit Card',   'Pending',    349.99, 'TXN-3069344100'),
+(1000037, 10035, '2017-10-03T21:24:00', 'Credit Card',   'Completed',   19.95, 'TXN-1839436134'),
+(1000038, 10036, '2017-10-10T20:35:00', 'Credit Card',   'Completed',   48.78, 'TXN-4247222544'),
+(1000039, 10036, '2017-10-10T20:35:00', 'Gift Voucher',  'Completed',   10.12, 'TXN-3954554876'),
+(1000040, 10037, '2017-10-10T20:35:00', 'Credit Card',   'Completed',  177.65, 'TXN-1494552682'),
+(1000041, 10037, '2017-10-10T20:35:00', 'Gift Voucher',  'Completed',   36.85, 'TXN-2862241519'),
+(1000042, 10038, '2017-10-15T13:05:00', 'Credit Card',   'Completed',  246.62, 'TXN-2837803275'),
+(1000043, 10039, '2017-10-18T13:06:00', 'Credit Card',   'Completed',  163.00, 'TXN-6449160103'),
+(1000044, 10040, '2017-10-18T13:06:00', 'Credit Card',   'Completed',  715.08, 'TXN-8469518228'),
+(1000045, 10041, '2017-10-21T14:25:00', 'Credit Card',   'Completed',   42.90, 'TXN-2710693333'),
+(1000046, 10042, '2017-11-08T03:30:00', 'Bank Transfer', 'Completed',  301.79, 'TXN-6816171755'),
+(1000047, 10043, '2017-11-06T15:29:00', 'Credit Card',   'Pending',     14.99, 'TXN-5229281078'),
+(1000048, 10044, '2017-11-07T15:47:00', 'Credit Card',   'Pending',    270.00, 'TXN-6836837853'),
+(1000049, 10045, '2017-11-14T17:30:00', 'Credit Card',   'Completed',   79.90, 'TXN-7700981322'),
+(1000050, 10046, '2017-11-17T17:27:00', 'Credit Card',   'Completed',   48.50, 'TXN-8537263266'),
+(1000051, 10047, '2017-11-17T17:27:00', 'Credit Card',   'Completed',  156.00, 'TXN-5633530264'),
+(1000052, 10048, '2017-11-24T22:07:00', 'Credit Card',   'Pending',    687.00, 'TXN-7307414320'),
+(1000053, 10049, '2017-11-27T19:39:00', 'Credit Card',   'Completed',   25.00, 'TXN-5064785257'),
+(1000054, 10050, '2017-11-27T11:35:00', 'Credit Card',   'Completed',   72.90, 'TXN-8789285214'),
+(1000055, 10051, '2017-12-01T11:31:00', 'Bank Transfer', 'Completed',  235.90, 'TXN-2274565893'),
+(1000056, 10052, '2017-12-01T11:31:00', 'Credit Card',   'Completed',   98.90, 'TXN-9935862122'),
+(1000057, 10053, '2017-12-04T16:49:00', 'Credit Card',   'Completed',  215.00, 'TXN-1179844212'),
+(1000058, 10054, '2017-12-04T16:49:00', 'Credit Card',   'Completed',   40.00, 'TXN-5762247887'),
+(1000059, 10055, '2017-12-20T06:58:00', 'Bank Transfer', 'Completed',  153.30, 'TXN-9415688968'),
+(1000060, 10056, '2017-12-23T15:20:00', 'Credit Card',   'Pending',    129.90, 'TXN-7929257438'),
+(1000061, 10057, '2018-01-09T07:23:00', 'Bank Transfer', 'Completed',   24.99, 'TXN-3322644410'),
+(1000062, 10058, '2018-01-09T14:57:00', 'Credit Card',   'Completed',   21.99, 'TXN-2367573525'),
+(1000063, 10059, '2018-01-12T10:48:00', 'Credit Card',   'Completed',   89.90, 'TXN-1114174638'),
+(1000064, 10060, '2018-01-23T03:52:00', 'Bank Transfer', 'Completed',  133.90, 'TXN-2682930409'),
+(1000065, 10061, '2018-01-20T17:41:00', 'Credit Card',   'Completed',  202.95, 'TXN-8990687857'),
+(1000066, 10062, '2018-02-17T02:07:00', 'Credit Card',   'Completed',  108.00, 'TXN-9788317100'),
+(1000067, 10063, '2018-02-20T07:27:00', 'Bank Transfer', 'Completed',  119.90, 'TXN-5169420378'),
+(1000068, 10064, '2018-02-20T07:27:00', 'Bank Transfer', 'Completed',  125.90, 'TXN-3236875131'),
+(1000069, 10065, '2018-03-01T10:55:00', 'Credit Card',   'Completed',   93.60, 'TXN-5953097549'),
+(1000070, 10066, '2018-03-06T03:51:00', 'Bank Transfer', 'Completed',   85.00, 'TXN-9410419623'),
+(1000071, 10067, '2018-03-05T11:56:00', 'Credit Card',   'Completed',  129.00, 'TXN-6334382905'),
+(1000072, 10068, '2018-03-05T21:55:00', 'Credit Card',   'Completed',   89.90, 'TXN-6336629849'),
+(1000073, 10069, '2018-03-08T13:55:00', 'Credit Card',   'Completed',   93.60, 'TXN-6637649413'),
+(1000074, 10070, '2018-03-21T13:15:00', 'Gift Voucher',  'Completed',   30.81, 'TXN-5472282227'),
+(1000075, 10070, '2018-03-21T13:15:00', 'Gift Voucher',  'Completed',   23.17, 'TXN-6086470442'),
+(1000076, 10071, '2018-03-27T08:25:00', 'Credit Card',   'Completed',  139.00, 'TXN-6934008050'),
+(1000077, 10072, '2018-03-30T03:10:00', 'Bank Transfer', 'Completed',   29.99, 'TXN-3275963392'),
+(1000078, 10073, '2018-04-13T02:15:00', 'Bank Transfer', 'Completed',   69.90, 'TXN-6233699836'),
+(1000079, 10074, '2018-04-13T09:52:00', 'Credit Card',   'Completed',  130.90, 'TXN-4136352372'),
+(1000080, 10075, '2018-04-16T14:50:00', 'Credit Card',   'Completed',  140.00, 'TXN-7569312734'),
+(1000081, 10076, '2018-04-18T22:31:00', 'Credit Card',   'Completed',   88.90, 'TXN-4369840700'),
+(1000082, 10077, '2018-04-24T19:20:00', 'Credit Card',   'Completed',  123.79, 'TXN-2265608051'),
+(1000083, 10077, '2018-04-24T19:20:00', 'Gift Voucher',  'Completed',  174.21, 'TXN-6643055383'),
+(1000084, 10078, '2018-04-25T03:51:00', 'Bank Transfer', 'Completed',  110.00, 'TXN-8589147022'),
+(1000085, 10079, '2018-04-28T21:15:00', 'Credit Card',   'Completed',  148.00, 'TXN-3492560183'),
+(1000086, 10080, '2018-05-07T17:17:00', 'Credit Card',   'Completed',   79.90, 'TXN-3277946209'),
+(1000087, 10081, '2018-05-10T08:55:00', 'Credit Card',   'Completed',  115.00, 'TXN-7711955985'),
+(1000088, 10082, '2018-05-10T11:51:00', 'Credit Card',   'Completed',  115.00, 'TXN-4461057287'),
+(1000089, 10083, '2018-05-18T04:36:00', 'Bank Transfer', 'Completed',  212.99, 'TXN-3519271311'),
+(1000090, 10084, '2018-05-18T07:16:00', 'Credit Card',   'Completed',   21.90, 'TXN-3382248549'),
+(1000091, 10085, '2018-05-18T08:15:00', 'Credit Card',   'Completed',  110.00, 'TXN-7259000161'),
+(1000092, 10086, '2018-05-24T02:34:00', 'Bank Transfer', 'Completed',   84.58, 'TXN-4469264239'),
+(1000093, 10087, '2018-05-27T12:35:00', 'Credit Card',   'Completed',  106.04, 'TXN-4443429845'),
+(1000094, 10088, '2018-06-03T16:30:00', 'Credit Card',   'Completed',  140.00, 'TXN-7081314717'),
+(1000095, 10089, '2018-06-04T08:40:00', 'Credit Card',   'Completed',   63.99, 'TXN-5193730299'),
+(1000096, 10090, '2018-06-04T21:12:00', 'Credit Card',   'Completed',   88.90, 'TXN-2049328005'),
+(1000097, 10091, '2018-06-12T04:35:00', 'Bank Transfer', 'Completed',  330.32, 'TXN-5514495397'),
+(1000098, 10092, '2018-06-12T04:57:00', 'Bank Transfer', 'Completed',  199.80, 'TXN-2607342382'),
+(1000099, 10093, '2018-07-27T02:15:00', 'Bank Transfer', 'Completed',   90.00, 'TXN-2096720003'),
+(1000100, 10094, '2018-07-26T15:35:00', 'Credit Card',   'Completed',  580.27, 'TXN-1156098571'),
+(1000101, 10095, '2018-07-30T16:05:00', 'Credit Card',   'Completed',  118.98, 'TXN-3864806395'),
+(1000102, 10096, '2018-07-31T03:35:00', 'Bank Transfer', 'Completed',   30.00, 'TXN-3067857094'),
+(1000103, 10097, '2018-07-29T07:35:00', 'Credit Card',   'Completed',  154.90, 'TXN-2251188037'),
+(1000104, 10098, '2018-08-01T03:30:00', 'Credit Card',   'Completed',   44.90, 'TXN-5576325071'),
+(1000105, 10099, '2018-08-02T14:50:00', 'Credit Card',   'Completed',  218.90, 'TXN-1878748738'),
+(1000106, 10100, '2018-08-05T22:30:00', 'Credit Card',   'Completed',  299.89, 'TXN-3776059797'),
+(1000107, 10101, '2018-08-06T08:55:00', 'Credit Card',   'Completed',  126.99, 'TXN-2113864277'),
+(1000108, 10102, '2018-08-07T13:47:00', 'Credit Card',   'Pending',    219.90, 'TXN-6317120352'),
+(1000109, 10103, '2018-08-12T22:35:00', 'Debit Card',    'Completed',   29.99, 'TXN-4522787941'),
+(1000110, 10104, '2018-08-14T14:15:00', 'Credit Card',   'Completed',   67.00, 'TXN-7621426194'),
+(1000111, 10105, '2018-08-14T20:25:00', 'Credit Card',   'Completed',  320.00, 'TXN-6982803874'),
+(1000112, 10106, '2018-08-18T17:10:00', 'Credit Card',   'Completed',  249.00, 'TXN-1375641932'),
+(1000113, 10107, '2018-08-27T23:10:00', 'Credit Card',   'Completed',   42.00, 'TXN-1135049570');
 GO

@@ -112,14 +112,8 @@ GO
 --SAMPLE DATA
 --=========================================================
 
-SET IDENTITY_INSERT dbo.Customers OFF;
-SET IDENTITY_INSERT dbo.Warehouses OFF;
-SET IDENTITY_INSERT dbo.Products OFF;
-SET IDENTITY_INSERT dbo.Orders OFF;
-SET IDENTITY_INSERT dbo.Order_Items OFF;
-SET IDENTITY_INSERT dbo.Payments OFF;
-
 --1. Customers
+SET IDENTITY_INSERT dbo.Customers ON;
 INSERT INTO dbo.Customers (Customer_ID, Full_Name, Email, City, Registration_Date) VALUES
 (1000, 'Salma Badawy',        'salma.badawy72@yahoo.com',        'Aswan',      '2017-03-04'),
 (1001, 'Hassan Helmy',        'hassan.helmy22@gmail.com',        'Mansoura',   '2017-03-11'),
@@ -193,9 +187,11 @@ INSERT INTO dbo.Customers (Customer_ID, Full_Name, Email, City, Registration_Dat
 (1069, 'Rania Morsi',         'rania.morsi14@yahoo.com',         'Ismailia',   '2017-02-01'),
 (1070, 'Fatma Nasser',        'fatma.nasser55@yahoo.com',        'Cairo',      '2017-01-04'),
 (1071, 'Salma Said',          'salma.said92@hotmail.com',        'Fayoum',     '2016-04-15');
+SET IDENTITY_INSERT dbo.Customers OFF;
 GO
 
 --2. Warhouses
+SET IDENTITY_INSERT dbo.Warehouses ON;
 INSERT INTO dbo.Warehouses (Warehouse_ID, Warehouse_Name, City, Total_Square_Feet) VALUES
 (1, 'Cairo Warehouse',      'Cairo',      120000),
 (2, 'Alexandria Warehouse', 'Alexandria',  95000),
@@ -205,9 +201,11 @@ INSERT INTO dbo.Warehouses (Warehouse_ID, Warehouse_Name, City, Total_Square_Fee
 (6, 'Assiut Warehouse',     'Assiut',      52000),
 (7, 'Aswan Warehouse',      'Aswan',       30000),
 (8, 'Port Said Warehouse',  'Port Said',   41000);
+SET IDENTITY_INSERT dbo.Warehouses OFF;
 GO
 
 --3. Products
+SET IDENTITY_INSERT dbo.Products OFF;
 INSERT INTO dbo.Products (Product_ID, Product_Name, Category, Unit_Price, Warehouse_ID) VALUES
 (100, 'Premium Tire Inflator (1613)',                 'Auto',                            27.90, 3),
 (101, 'Premium Dash Camera (E1B8)',                   'Auto',                            35.00, 1),
@@ -348,9 +346,11 @@ INSERT INTO dbo.Products (Product_ID, Product_Name, Category, Unit_Price, Wareho
 (236, 'Eco Desk Clock (56D1)',                        'Watches Gifts',                  478.00, 3),
 (237, 'Deluxe Desk Clock (936A)',                     'Watches Gifts',                  249.00, 1),
 (238, 'Eco Desk Clock (A62E)',                        'Watches Gifts',                  105.00, 1);
+SET IDENTITY_INSERT dbo.Products ON;
 GO
 
 -- Orders
+SET IDENTITY_INSERT dbo.Orders ON;
 INSERT INTO dbo.Orders (Order_ID, Customer_ID, Order_Date, Order_Status, Total_Amount) VALUES
 (10000, 1038, '2016-10-05', 'Shipped',     79.90),
 (10001, 1071, '2017-01-31', 'Shipped',     97.60),
@@ -460,14 +460,13 @@ INSERT INTO dbo.Orders (Order_ID, Customer_ID, Order_Date, Order_Status, Total_A
 (10105, 1031, '2018-08-14', 'Delivered',  320.00),
 (10106, 1045, '2018-08-18', 'Delivered',  249.00),
 (10107, 1002, '2018-08-27', 'Delivered',   42.00);
-
 SET IDENTITY_INSERT dbo.Orders OFF;
+GO
 
 -- ----------------------------------------------------------------------------
 -- 5. Order_Items 
 -- ----------------------------------------------------------------------------
 SET IDENTITY_INSERT dbo.Order_Items ON;
-
 INSERT INTO dbo.Order_Items (Item_ID, Order_ID, Product_ID, Quantity, Unit_Price_At_Purchase) VALUES
 (100000, 10000, 200, 1,   79.90),
 (100001, 10001, 212, 2,   48.80),
@@ -604,9 +603,11 @@ INSERT INTO dbo.Order_Items (Item_ID, Order_ID, Product_ID, Quantity, Unit_Price
 (100132, 10105, 152, 1,  320.00),
 (100133, 10106, 237, 1,  249.00),
 (100134, 10107, 217, 1,   42.00);
+SET IDENTITY_INSERT dbo.Order_Items OFF;
 GO
 
 --6. Payments
+SET IDENTITY_INSERT dbo.Payments ON;
 INSERT INTO dbo.Payments (Payment_ID, Order_ID, Payment_Date, Payment_Method, Payment_Status, Total_Amount, Transaction_Reference) VALUES
 (1000000, 10000, '2016-10-06T15:53:00', 'Gift Voucher',  'Completed',   41.05, 'TXN-8974931076'),
 (1000001, 10000, '2016-10-06T15:53:00', 'Gift Voucher',  'Completed',   38.85, 'TXN-8090458259'),
@@ -722,13 +723,7 @@ INSERT INTO dbo.Payments (Payment_ID, Order_ID, Payment_Date, Payment_Method, Pa
 (1000111, 10105, '2018-08-14T20:25:00', 'Credit Card',   'Completed',  320.00, 'TXN-6982803874'),
 (1000112, 10106, '2018-08-18T17:10:00', 'Credit Card',   'Completed',  249.00, 'TXN-1375641932'),
 (1000113, 10107, '2018-08-27T23:10:00', 'Credit Card',   'Completed',   42.00, 'TXN-1135049570');
+
 COMMIT TRANSACTION;
-
-SET IDENTITY_INSERT dbo.Customers ON;
-SET IDENTITY_INSERT dbo.Warhouses ON;
-SET IDENTITY_INSERT dbo.Products ON;
-SET IDENTITY_INSERT dbo.Orders ON;
-SET IDENTITY_INSERT dbo.Order_Items ON;
-SET IDENTITY_INSERT dbo.Payments ON;
-
+SET IDENTITY_INSERT dbo.Payments OFF;
 GO

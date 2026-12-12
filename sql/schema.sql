@@ -205,7 +205,7 @@ SET IDENTITY_INSERT dbo.Warehouses OFF;
 GO
 
 --3. Products
-SET IDENTITY_INSERT dbo.Products OFF;
+SET IDENTITY_INSERT dbo.Products ON;
 INSERT INTO dbo.Products (Product_ID, Product_Name, Category, Unit_Price, Warehouse_ID) VALUES
 (100, 'Premium Tire Inflator (1613)',                 'Auto',                            27.90, 3),
 (101, 'Premium Dash Camera (E1B8)',                   'Auto',                            35.00, 1),
@@ -346,7 +346,7 @@ INSERT INTO dbo.Products (Product_ID, Product_Name, Category, Unit_Price, Wareho
 (236, 'Eco Desk Clock (56D1)',                        'Watches Gifts',                  478.00, 3),
 (237, 'Deluxe Desk Clock (936A)',                     'Watches Gifts',                  249.00, 1),
 (238, 'Eco Desk Clock (A62E)',                        'Watches Gifts',                  105.00, 1);
-SET IDENTITY_INSERT dbo.Products ON;
+SET IDENTITY_INSERT dbo.Products OFF;
 GO
 
 -- Orders

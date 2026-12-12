@@ -112,12 +112,12 @@ GO
 --SAMPLE DATA
 --=========================================================
 
-SET IDENTITY_INSERT dbo.Customers ON;
-SET IDENTITY_INSERT dbo.Warhouses ON;
-SET IDENTITY_INSERT dbo.Products ON;
-SET IDENTITY_INSERT dbo.Orders ON;
-SET IDENTITY_INSERT dbo.Order_Items ON;
-SET IDENTITY_INSERT dbo.Payments ON;
+SET IDENTITY_INSERT dbo.Customers OFF;
+SET IDENTITY_INSERT dbo.Warehouses OFF;
+SET IDENTITY_INSERT dbo.Products OFF;
+SET IDENTITY_INSERT dbo.Orders OFF;
+SET IDENTITY_INSERT dbo.Order_Items OFF;
+SET IDENTITY_INSERT dbo.Payments OFF;
 
 --1. Customers
 INSERT INTO dbo.Customers (Customer_ID, Full_Name, Email, City, Registration_Date) VALUES
@@ -724,11 +724,11 @@ INSERT INTO dbo.Payments (Payment_ID, Order_ID, Payment_Date, Payment_Method, Pa
 (1000113, 10107, '2018-08-27T23:10:00', 'Credit Card',   'Completed',   42.00, 'TXN-1135049570');
 COMMIT TRANSACTION;
 
-SET IDENTITY_INSERT dbo.Customers OFF;
-SET IDENTITY_INSERT dbo.Warhouses OFF;
-SET IDENTITY_INSERT dbo.Products OFF;
-SET IDENTITY_INSERT dbo.Orders OFF;
-SET IDENTITY_INSERT dbo.Order_Items OFF;
-SET IDENTITY_INSERT dbo.Payments OFF;
+SET IDENTITY_INSERT dbo.Customers ON;
+SET IDENTITY_INSERT dbo.Warhouses ON;
+SET IDENTITY_INSERT dbo.Products ON;
+SET IDENTITY_INSERT dbo.Orders ON;
+SET IDENTITY_INSERT dbo.Order_Items ON;
+SET IDENTITY_INSERT dbo.Payments ON;
 
 GO
